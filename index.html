@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GNM Essence — raw blue mesh mocap</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body class="loading">
+  <main id="app">
+    <canvas id="stage" aria-label="Live blue GNM body and face meshes"></canvas>
+
+    <header id="hud">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <strong>GNM <em>ESSENCE</em></strong>
+          <small>BODY + FACE · RAW BLUE MOCAP PASS</small>
+        </div>
+      </div>
+      <nav class="modes" aria-label="Mesh view">
+        <button type="button" data-mode="body" title="Body view (1)">Body</button>
+        <button type="button" data-mode="face" title="Face view (2)">Face</button>
+        <button type="button" data-mode="both" title="Body + face view (3)">Both</button>
+      </nav>
+      <div class="actions">
+        <span id="status" role="status">Loading meshes…</span>
+        <button type="button" id="start-camera" class="primary">Start camera</button>
+        <button type="button" id="fullscreen-btn" title="Fullscreen (F)">Fullscreen</button>
+        <button type="button" id="hide-ui-btn" title="Hide interface (H)">Hide UI</button>
+      </div>
+    </header>
+
+    <footer id="hint">
+      <span><b>1</b> Body</span><span><b>2</b> Face</span><span><b>3</b> Both</span>
+      <span><b>H</b> hide UI</span><span><b>F</b> fullscreen</span><span><b>B</b> background</span>
+      <span class="fps" id="fps"></span>
+    </footer>
+
+    <section id="loading" aria-live="polite">
+      <div class="loading-card">
+        <div class="loading-kicker">GNM ESSENCE</div>
+        <div class="loading-title" id="loading-title">Loading the blue meshes…</div>
+        <div class="loading-detail" id="loading-detail">Official GNM Body + GNM Head · local assets</div>
+      </div>
+    </section>
+
+    <section id="clean-start" aria-live="polite">
+      <button type="button" id="clean-start-btn">Start camera</button>
+      <small id="clean-start-note">Allow webcam access to start face mocap</small>
+    </section>
+
+    <video id="cam-video" playsinline muted aria-hidden="true"></video>
+  </main>
+  <script src="./assets/vendor/three.min.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

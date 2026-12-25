@@ -1,0 +1,745 @@
+import { HeadPose } from "./src/pose.js";
+import { HeadBodyDriver } from "./src/head-body-driver.js";
+import { gnmExpression } from "./src/config.js";
+import { applyBodyPose, idleValues } from "./src/bodyMotion.js";
+
+const $ = (selector) => document.querySelector(selector);
+const params = new URLSearchParams(location.search);
+const MODES = new Set(["body", "face", "both"]);
+const DEMEANOR = { expressiveness: 0.55, liveliness: 0.4 };
+const HEAD_FROM_BODY = [0, 1, 2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 20];
+const BG_CYCLE = ["#000000", "#00b140", "transparent", "#081426"];
+const BLUE_DISPLAY = "#1c67ff";
+
+const state = {
+  mode: MODES.has(params.get("view")) ? params.get("view") : "both",
+  clean: params.get("clean") === "1",
+  autostart: params.get("autostart") === "1",
+  mirror: params.get("mirror") !== "0",
+  gestures: params.get("gestures") !== "0",
+  cameraOn: false,
+  starting: false,
+  trackerReady: false,
+  trackerError: null,
+  modelsReady: false,
+  fatal: null,
+  hasFace: false,
+  cameraError: null,
+  stream: null,
+  bg: "#000000",
+  bgHex: 0,
+  bgAlpha: 1,
+  faceEma: new Float32Array(21),
+  bodyOffsets: null,
+  poseDeg: [0, 0, 0],
+  debugOverride: null,
+  overrideActive: false,
+  lastVideoTime: -1,
+  fps: 0,
+  lastDetectAt: 0,
+};
+
+if (state.clean) document.body.classList.add("clean");
+
+const canvas = $("#stage");
+const video = $("#cam-video");
+const scenes = { body: new THREE.Scene(), face: new THREE.Scene() };
+const models = { body: null, face: null };
+const bodyCamera = new THREE.PerspectiveCamera(31, 1, 0.05, 30);
+const faceCamera = new THREE.PerspectiveCamera(30, 1, 0.01, 20);
+const targetExpression = new Float32Array(21);
+let renderer = null;
+let blueMaterial = null;
+let trackerLandmarker = null;
+let trackerPromise = null;
+let headBodyDriver = new HeadBodyDriver();
+const headPose = new HeadPose({ smooth: 0.45, maxDeg: 55 });
+headPose.set(state.mirror);
+
+const FITS = {
+  body: { center: new THREE.Vector3(-0.001, 0.854, 0.023), halfW: 0.665, halfH: 0.86 },
+  face: { center: new THREE.Vector3(0, 0.296, 0.04), halfW: 0.108, halfH: 0.11 },
+};
+
+let nextSolveAt = 0;
+let lastFpsAt = performance.now();
+let fpsFrames = 0;
+let debugSnapshot = null;
+let viewportCache = { key: "", views: [] };
+
+function setStatus(text, kind = "") {
+  const el = $("#status");
+  if (!el) return;
+  el.textContent = text;
+  el.className = kind;
+}
+
+function setLoadingDetail(text) {
+  const el = $("#loading-detail");
+  if (el) el.textContent = text;
+}
+
+function showFatal(error) {
+  const message = String(error?.message || error);
+  console.error("GNM Essence failed:", error);
+  state.fatal = message;
+  document.body.classList.add("loading");
+  $("#loading-title").textContent = "The blue-mesh viewer could not start";
+  $("#loading-detail").textContent = message;
+  setStatus("Startup error", "error");
+}
+
+function normalizeColor(raw) {
+  if (raw === "transparent") return { css: "transparent", hex: 0, alpha: 0, transparent: true };
+  let hex = String(raw || "").trim().replace(/^#/, "");
+  if (hex.length === 3) hex = hex.split("").map((c) => c + c).join("");
+  if (!/^[0-9a-f]{6}$/i.test(hex)) hex = "000000";
+  return { css: `#${hex.toLowerCase()}`, hex: parseInt(hex, 16), alpha: 1, transparent: false };
+}
+
+function setBackground(raw) {
+  const bg = normalizeColor(raw);
+  state.bg = bg.css;
+  state.bgHex = bg.hex;
+  state.bgAlpha = bg.alpha;
+  document.body.classList.toggle("bg-transparent", bg.transparent);
+  document.documentElement.style.setProperty("--bg", bg.css);
+  if (renderer) renderer.setClearColor(bg.hex, bg.alpha);
+}
+
+function cycleBackground() {
+  const current = state.bg === "transparent" ? "transparent" : state.bg;
+  const index = BG_CYCLE.indexOf(current);
+  setBackground(BG_CYCLE[(index + 1) % BG_CYCLE.length]);
+  const url = new URL(location.href);
+  url.searchParams.set("bg", state.bg);
+  history.replaceState(null, "", url.href);
+}
+
+function setClean(on) {
+  state.clean = !!on;
+  document.body.classList.toggle("clean", state.clean);
+  const url = new URL(location.href);
+  if (state.clean) url.searchParams.set("clean", "1"); else url.searchParams.delete("clean");
+  history.replaceState(null, "", url.href);
+}
+
+function setMode(mode, updateUrl = true) {
+  if (!MODES.has(mode)) return;
+  state.mode = mode;
+  for (const button of document.querySelectorAll(".modes button")) {
+    button.setAttribute("aria-pressed", button.dataset.mode === mode ? "true" : "false");
+  }
+  if (updateUrl) {
+    const url = new URL(location.href);
+    url.searchParams.set("view", mode);
+    history.replaceState(null, "", url.href);
+  }
+}
+
+function setCameraUi() {
+  document.body.classList.toggle("camera-on", state.cameraOn);
+  const button = $("#start-camera");
+  if (button) {
+    button.disabled = state.starting;
+    button.textContent = state.starting ? "Starting camera…" : "Start camera";
+  }
+  const cleanStart = $("#clean-start-btn");
+  if (cleanStart) cleanStart.disabled = state.starting;
+  const note = $("#clean-start-note");
+  if (note) {
+    note.textContent = state.trackerError
+      ? `Face tracker unavailable: ${state.trackerError}`
+      : state.cameraError
+        ? state.cameraError
+        : state.starting ? "Requesting webcam…" : "Allow webcam access to start face mocap";
+    note.classList.toggle("error", !!(state.trackerError || state.cameraError));
+  }
+}
+
+function setupRenderer() {
+  try {
+    renderer = new THREE.WebGLRenderer({
+      canvas, antialias: true, alpha: true, powerPreference: "high-performance",
+    });
+  } catch (error) {
+    throw new Error("WebGL is not available in this browser. Use a current Chrome or Edge with hardware acceleration.");
+  }
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.autoClear = false;
+  renderer.setClearColor(0x000000, 1);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(canvas.clientWidth || 1, canvas.clientHeight || 1, false);
+  blueMaterial = new THREE.MeshStandardMaterial({
+    // r134's Color(hex) treats the value as linear; convert so this displays as
+    // the intended royal blue under the white lights + sRGB output encoding.
+    color: new THREE.Color(BLUE_DISPLAY).convertSRGBToLinear(),
+    roughness: 0.62,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+  blueMaterial.name = "gnm-blue-mesh";
+  for (const scene of Object.values(scenes)) {
+    // A blue-white key, a cool fill and a rim make the raw form legible.
+    const hemi = new THREE.HemisphereLight(0xc9e0ff, 0x030611, 0.74);
+    const key = new THREE.DirectionalLight(0xf2f7ff, 1.8);
+    key.position.set(-1.8, 3.2, 4.5);
+    const fill = new THREE.DirectionalLight(0x77a8ff, 0.8);
+    fill.position.set(2.8, 1.4, 2.5);
+    const rim = new THREE.DirectionalLight(0x3c78ff, 1.05);
+    rim.position.set(1.4, 2.1, -3.2);
+    scene.add(hemi, key, fill, rim);
+  }
+}
+
+function resizeRenderer() {
+  if (!renderer) return;
+  const width = Math.max(1, canvas.clientWidth), height = Math.max(1, canvas.clientHeight);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(width, height, false);
+  }
+}
+
+function viewsFor(mode, width, height) {
+  const gap = Math.max(2, Math.round(Math.min(width, height) * 0.004));
+  if (mode === "body") return [{ name: "body", x: 0, y: 0, w: width, h: height }];
+  if (mode === "face") return [{ name: "face", x: 0, y: 0, w: width, h: height }];
+  if (width / height >= 1.15) {
+    const bw = Math.floor((width - gap) * 0.60);
+    return [
+      { name: "body", x: 0, y: 0, w: bw, h: height },
+      { name: "face", x: bw + gap, y: 0, w: width - bw - gap, h: height },
+    ];
+  }
+  const bh = Math.floor((height - gap) * 0.62);
+  return [
+    { name: "body", x: 0, y: height - bh, w: width, h: bh },
+    { name: "face", x: 0, y: 0, w: width, h: height - bh - gap },
+  ];
+}
+
+function currentViews() {
+  const width = Math.max(1, canvas.clientWidth), height = Math.max(1, canvas.clientHeight);
+  const key = `${state.mode}:${width}:${height}`;
+  if (viewportCache.key !== key) viewportCache = { key, views: viewsFor(state.mode, width, height) };
+  return viewportCache.views;
+}
+
+function fitCamera(camera, fit, aspect) {
+  const vfov = camera.fov * Math.PI / 180;
+  const tanHalf = Math.tan(vfov / 2);
+  const halfW = fit.halfW, halfH = fit.halfH;
+  const distance = Math.max(halfH / tanHalf, halfW / (tanHalf * Math.max(aspect, 0.01))) * 1.12;
+  camera.aspect = aspect;
+  camera.position.set(fit.center.x, fit.center.y, fit.center.z + distance);
+  camera.near = Math.max(0.005, distance * 0.012);
+  camera.far = distance * 12;
+  camera.updateProjectionMatrix();
+  camera.lookAt(fit.center);
+}
+
+function renderFrame() {
+  const width = Math.max(1, canvas.clientWidth), height = Math.max(1, canvas.clientHeight);
+  const views = currentViews();
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, width, height);
+  renderer.clear(true, true, true);
+  renderer.setScissorTest(true);
+  for (const view of views) {
+    renderer.setViewport(view.x, view.y, view.w, view.h);
+    renderer.setScissor(view.x, view.y, view.w, view.h);
+    if (view.name === "body" && models.body) {
+      fitCamera(bodyCamera, FITS.body, view.w / view.h);
+      renderer.render(scenes.body, bodyCamera);
+    } else if (view.name === "face" && models.face) {
+      fitCamera(faceCamera, FITS.face, view.w / view.h);
+      renderer.render(scenes.face, faceCamera);
+    }
+  }
+  renderer.setScissorTest(false);
+}
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[data-essence-src="${src}"]`);
+    if (existing) {
+      if (existing.dataset.essenceLoaded === "1") resolve();
+      else existing.addEventListener("load", resolve, { once: true });
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = src;
+    script.async = true;
+    script.dataset.essenceSrc = src;
+    script.addEventListener("load", () => { script.dataset.essenceLoaded = "1"; resolve(); }, { once: true });
+    script.addEventListener("error", () => reject(new Error(`Could not load ${src}`)), { once: true });
+    document.head.appendChild(script);
+  });
+}
+
+async function ensureBodyModel() {
+  if (models.body) return models.body;
+  await Promise.all([
+    loadScript("./assets/models/body/gnm_body_data.js"),
+    loadScript("./assets/models/body/gnm_body_widget.js"),
+  ]);
+  const raw = window.GNM_BODY_DATA;
+  const Solver = window.GNMBodyDemo && window.GNMBodyDemo.GNMBodySolver;
+  if (!raw || !Solver) throw new Error("The official GNM Body bundle did not load.");
+  const solver = new Solver(raw);
+  const positions = new THREE.BufferAttribute(new Float32Array(solver.numVertices * 3), 3);
+  const normals = new THREE.BufferAttribute(new Float32Array(solver.numVertices * 3), 3);
+  positions.setUsage(THREE.DynamicDrawUsage);
+  normals.setUsage(THREE.DynamicDrawUsage);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", positions);
+  geometry.setAttribute("normal", normals);
+  geometry.setIndex(new THREE.BufferAttribute(solver.visibleTriangles, 1));
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(-0.001, 0.854, 0.023), 1.05);
+  const mesh = new THREE.Mesh(geometry, blueMaterial);
+  mesh.name = "gnm-body-blue";
+  mesh.frustumCulled = false;
+  scenes.body.add(mesh);
+  models.body = {
+    solver, mesh, geometry, positions, normals,
+    identity: new Float32Array(solver.numIdentity),
+    expression: new Float32Array(solver.numExpression),
+    rotations: new Float32Array(solver.numControlJoints * 3),
+    translation: new Float32Array(3),
+    triangles: Math.floor(solver.visibleTriangles.length / 3),
+    vertices: solver.numVertices,
+  };
+  return models.body;
+}
+
+async function ensureFaceModel() {
+  if (models.face) return models.face;
+  await Promise.all([
+    loadScript("./assets/models/head/gnm_data.js"),
+    loadScript("./assets/models/head/sec5_widget.js"),
+  ]);
+  const api = window.GNMSec5Demo;
+  if (!api || !window.GNM_DATA) throw new Error("The official GNM Head bundle did not load.");
+  const unpacked = api.unpackModelData(window.GNM_DATA);
+  const solver = new api.GNMSolver(unpacked);
+  const uvCount = Number(unpacked.numUvVertices);
+  const remap = unpacked.uvVertexRemap;
+  const uvTriangles = unpacked.uvTriangles;
+  const indices = [];
+  const parts = ["skin_left", "skin_right", "teeth", "tongue", "eyeballs"];
+  for (const part of parts) {
+    const partTriangles = unpacked.partTriangles[part];
+    if (!partTriangles) continue;
+    for (let i = 0; i < partTriangles.length; i++) {
+      const k = Number(partTriangles[i]) * 3;
+      indices.push(Number(uvTriangles[k]), Number(uvTriangles[k + 1]), Number(uvTriangles[k + 2]));
+    }
+  }
+  const positions = new THREE.BufferAttribute(new Float32Array(uvCount * 3), 3);
+  const normals = new THREE.BufferAttribute(new Float32Array(uvCount * 3), 3);
+  positions.setUsage(THREE.DynamicDrawUsage);
+  normals.setUsage(THREE.DynamicDrawUsage);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", positions);
+  geometry.setAttribute("normal", normals);
+  geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(indices), 1));
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.236, 0.027), 0.27);
+  const mesh = new THREE.Mesh(geometry, blueMaterial);
+  mesh.name = "gnm-face-blue";
+  mesh.frustumCulled = false;
+  scenes.face.add(mesh);
+  models.face = {
+    api, unpacked, solver, mesh, geometry, positions, normals, remap, parts,
+    uvCount, vertexCount: solver.numVertices,
+    identity: new Float32Array(solver.numIdentity),
+    rotations: new Float32Array(solver.numJoints * 3),
+    translation: new Float32Array(3),
+    triangles: Math.floor(indices.length / 3),
+  };
+  return models.face;
+}
+
+function setBodyExpression(phi) {
+  const model = models.body;
+  if (!model) return;
+  for (let i = 0; i < HEAD_FROM_BODY.length; i++) {
+    const gain = i < 8 ? 0.68 : i < 13 ? 0.50 : 0.58;
+    model.expression[i] = Math.max(-2, Math.min(2, (phi[HEAD_FROM_BODY[i]] || 0) * gain));
+  }
+}
+
+function solveBody(now) {
+  const model = models.body;
+  if (!model) return;
+  const values = idleValues(now / 1000);
+  if (state.bodyOffsets) {
+    for (const key of Object.keys(state.bodyOffsets)) {
+      values[key] = (values[key] || 0) + state.bodyOffsets[key];
+    }
+  }
+  applyBodyPose(values, model.solver, model.rotations);
+  setBodyExpression(state.faceEma);
+  const vertices = model.solver.evaluate(model.identity, model.expression, model.rotations, model.translation);
+  const solvedNormals = model.solver.computeNormals();
+  (model.positions.array).set(vertices.subarray(0, Math.min(vertices.length, model.positions.array.length)));
+  (model.normals.array).set(solvedNormals.subarray(0, Math.min(solvedNormals.length, model.normals.array.length)));
+  model.positions.needsUpdate = true;
+  model.normals.needsUpdate = true;
+}
+
+function solveFace() {
+  const model = models.face;
+  if (!model) return;
+  const api = model.api;
+  const [pitch, yaw, roll] = state.poseDeg;
+  const d = Math.PI / 180;
+  // neck takes a softer share of the head rotation, matching gnm_v4's GNM Head.
+  api.eulerYXZToAxisAngle(pitch * d * 0.35, yaw * d * 0.35, roll * d * 0.25, model.rotations, 0);
+  api.eulerYXZToAxisAngle(pitch * d, yaw * d, roll * d, model.rotations, 3);
+  model.rotations.fill(0, 6);
+  const vertices = model.solver.evaluate(model.identity, state.faceEma, model.rotations, model.translation);
+  const solvedNormals = model.solver.computeVertexNormals();
+  const pos = model.positions.array, nor = model.normals.array;
+  pos.set(vertices.subarray(0, Math.min(vertices.length, pos.length)));
+  nor.set(solvedNormals.subarray(0, Math.min(solvedNormals.length, nor.length)));
+  if (model.uvCount > model.vertexCount && model.remap) {
+    for (let i = model.vertexCount; i < model.uvCount; i++) {
+      const src = Number(model.remap[i] ?? i) * 3, dst = i * 3;
+      pos[dst] = vertices[src]; pos[dst + 1] = vertices[src + 1]; pos[dst + 2] = vertices[src + 2];
+      nor[dst] = solvedNormals[src]; nor[dst + 1] = solvedNormals[src + 1]; nor[dst + 2] = solvedNormals[src + 2];
+    }
+  }
+  model.positions.needsUpdate = true;
+  model.normals.needsUpdate = true;
+}
+
+function applyMocapValues(bs, deg, hasFace, now) {
+  state.hasFace = !!hasFace;
+  state.lastDetectAt = now;
+  gnmExpression(bs || {}, state.mirror, 1.15, targetExpression);
+  const smooth = 0.35;
+  for (let i = 0; i < 21; i++) state.faceEma[i] = smooth * state.faceEma[i] + (1 - smooth) * targetExpression[i];
+  state.poseDeg = [deg[0] || 0, deg[1] || 0, deg[2] || 0];
+  if (state.gestures) {
+    state.bodyOffsets = headBodyDriver.sample(bs || {}, state.poseDeg, DEMEANOR, now / 1000);
+  } else {
+    state.bodyOffsets = {
+      head_pitch: state.poseDeg[0],
+      head_yaw: state.poseDeg[1],
+      head_roll: state.poseDeg[2],
+    };
+  }
+}
+
+function sampleMocap(now) {
+  const override = state.debugOverride;
+  if (override && now < override.until) {
+    state.overrideActive = true;
+    applyMocapValues(override.bs, override.deg, true, now);
+    return;
+  }
+  if (state.overrideActive) {
+    state.overrideActive = false;
+    state.debugOverride = null;
+    if (!state.cameraOn || !state.trackerReady) applyMocapValues({}, [0, 0, 0], false, now);
+  }
+  if (!state.cameraOn || !state.trackerReady || !trackerLandmarker) return;
+  if (video.readyState < 2 || video.currentTime === state.lastVideoTime) return;
+  state.lastVideoTime = video.currentTime;
+  let detected;
+  try {
+    detected = detectFace(video, now);
+  } catch (error) {
+    console.warn("MediaPipe detect failed:", error);
+    detected = { hasFace: false, bs: {}, matrix: null };
+  }
+  state.hasFace = detected.hasFace;
+  const deg = headPose.update(detected.matrix, detected.hasFace);
+  applyMocapValues(detected.hasFace ? detected.bs : {}, deg, detected.hasFace, now);
+}
+
+function detectFace(source, now) {
+  const result = trackerLandmarker.detectForVideo(source, now);
+  const out = { hasFace: false, bs: {}, matrix: null };
+  if (result && result.faceLandmarks && result.faceLandmarks.length) {
+    out.hasFace = true;
+    if (result.faceBlendshapes && result.faceBlendshapes.length) {
+      for (const category of result.faceBlendshapes[0].categories) out.bs[category.categoryName] = category.score;
+    }
+    if (result.facialTransformationMatrixes && result.facialTransformationMatrixes.length) {
+      out.matrix = result.facialTransformationMatrixes[0].data;
+    }
+  }
+  return out;
+}
+
+async function ensureTracker() {
+  if (state.trackerReady) return trackerLandmarker;
+  if (trackerPromise) return trackerPromise;
+  trackerPromise = (async () => {
+    setStatus("Camera live · loading face tracker…", "live");
+    const mp = await import(new URL("./assets/mediapipe/vision_bundle.mjs", import.meta.url).href);
+    const vision = await mp.FilesetResolver.forVisionTasks(new URL("./assets/mediapipe/wasm", import.meta.url).href);
+    const options = (delegate) => ({
+      baseOptions: {
+        modelAssetPath: new URL("./assets/mediapipe/face_landmarker.task", import.meta.url).href,
+        delegate,
+      },
+      runningMode: "VIDEO",
+      numFaces: 1,
+      outputFaceBlendshapes: true,
+      outputFacialTransformationMatrixes: true,
+    });
+    let landmarker;
+    try {
+      landmarker = await mp.FaceLandmarker.createFromOptions(vision, options("GPU"));
+    } catch (error) {
+      console.warn("MediaPipe GPU delegate unavailable; using CPU:", error);
+      landmarker = await mp.FaceLandmarker.createFromOptions(vision, options("CPU"));
+    }
+    trackerLandmarker = landmarker;
+    state.trackerReady = true;
+    return landmarker;
+  })().catch((error) => { trackerPromise = null; throw error; });
+  return trackerPromise;
+}
+
+async function startCamera() {
+  if (state.cameraOn || state.starting) return;
+  state.starting = true;
+  state.cameraError = null;
+  state.trackerError = null;
+  document.body.classList.remove("tracker-error");
+  setCameraUi();
+  setStatus("Requesting camera…");
+  let stream = null;
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error("Camera access needs a secure context; open http://127.0.0.1:8130/, not a file:// page.");
+    }
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 960 }, height: { ideal: 720 }, facingMode: "user" },
+      audio: false,
+    });
+    video.srcObject = stream;
+    await video.play();
+    state.stream = stream;
+    state.cameraOn = true;
+    state.lastVideoTime = -1;
+    setCameraUi();
+    setStatus("Camera live · loading face tracker…", "live");
+  } catch (error) {
+    if (stream) for (const track of stream.getTracks()) track.stop();
+    video.srcObject = null;
+    state.starting = false;
+    state.cameraOn = false;
+    state.cameraError = error && error.name === "NotAllowedError"
+      ? "Camera permission was not granted — click Start camera to retry"
+      : `Camera unavailable: ${error?.message || error}`;
+    setCameraUi();
+    setStatus(state.cameraError, "error");
+    return;
+  }
+  try {
+    await ensureTracker();
+    setStatus("Camera live · face mocap", "live");
+  } catch (error) {
+    console.warn("Face tracker failed:", error);
+    state.trackerError = String(error?.message || error);
+    document.body.classList.add("tracker-error");
+    setStatus(`Face tracker unavailable: ${state.trackerError}`, "error");
+  } finally {
+    state.starting = false;
+    state.trackerReady = !!trackerLandmarker;
+    setCameraUi();
+  }
+}
+
+function stopCamera() {
+  if (state.stream) for (const track of state.stream.getTracks()) track.stop();
+  state.stream = null;
+  video.srcObject = null;
+  state.cameraOn = false;
+  state.trackerReady = false;
+  state.hasFace = false;
+  state.lastVideoTime = -1;
+  document.body.classList.remove("camera-on", "tracker-error");
+  setCameraUi();
+  setStatus("Camera stopped");
+}
+
+async function toggleFullscreen() {
+  try {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+    else await document.exitFullscreen();
+  } catch (error) {
+    console.warn("Fullscreen failed:", error);
+  }
+}
+
+function bindUi() {
+  for (const button of document.querySelectorAll(".modes button")) {
+    button.addEventListener("click", () => setMode(button.dataset.mode));
+  }
+  $("#start-camera")?.addEventListener("click", startCamera);
+  $("#clean-start-btn")?.addEventListener("click", startCamera);
+  $("#fullscreen-btn")?.addEventListener("click", toggleFullscreen);
+  $("#hide-ui-btn")?.addEventListener("click", () => setClean(true));
+  window.addEventListener("resize", resizeRenderer);
+  window.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key === "1") setMode("body");
+    else if (key === "2") setMode("face");
+    else if (key === "3") setMode("both");
+    else if (key === "h") setClean(!state.clean);
+    else if (key === "f") toggleFullscreen();
+    else if (key === "b") cycleBackground();
+  });
+}
+
+function updateFps(now) {
+  fpsFrames++;
+  if (now - lastFpsAt >= 500) {
+    state.fps = Math.round(fpsFrames * 1000 / (now - lastFpsAt));
+    fpsFrames = 0;
+    lastFpsAt = now;
+    const fps = $("#fps");
+    if (fps) fps.textContent = `${state.fps} FPS`;
+  }
+}
+
+function tick(now) {
+  requestAnimationFrame(tick);
+  if (!renderer) return;
+  if (now >= nextSolveAt) {
+    nextSolveAt = now + 33;
+    sampleMocap(now);
+    solveBody(now);
+    solveFace();
+  }
+  resizeRenderer();
+  renderFrame();
+  updateFps(now);
+}
+
+function debugMotion() {
+  if (!debugSnapshot || !models.body || !models.face) return null;
+  const measure = (current, previous) => {
+    let max = 0, changed = 0;
+    for (let i = 0; i < current.length; i += 3) {
+      const dx = current[i] - previous[i];
+      const dy = current[i + 1] - previous[i + 1];
+      const dz = current[i + 2] - previous[i + 2];
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > 0.00005) changed++;
+      if (dist > max) max = dist;
+    }
+    return { max, changed };
+  };
+  return {
+    body: measure(models.body.positions.array, debugSnapshot.body),
+    face: measure(models.face.positions.array, debugSnapshot.face),
+  };
+}
+
+function debugStats() {
+  return {
+    ready: state.modelsReady,
+    mode: state.mode,
+    clean: state.clean,
+    cameraOn: state.cameraOn,
+    trackerReady: state.trackerReady,
+    hasFace: state.hasFace,
+    gestures: state.gestures,
+    fps: state.fps,
+    debugOverride: !!state.debugOverride,
+    body: models.body ? {
+      vertices: models.body.vertices,
+      triangles: models.body.triangles,
+      meshes: scenes.body.children.filter((child) => child.isMesh).length,
+      materialColor: BLUE_DISPLAY,
+      materialHasTexture: !!blueMaterial.map,
+      materialType: blueMaterial.type,
+    } : null,
+    face: models.face ? {
+      vertices: models.face.vertexCount,
+      uvVertices: models.face.positions.count,
+      triangles: models.face.triangles,
+      parts: models.face.parts,
+      meshes: scenes.face.children.filter((child) => child.isMesh).length,
+    } : null,
+    views: currentViews(),
+    expression: Array.from(state.faceEma).map((value) => Math.round(value * 1000) / 1000),
+    poseDeg: Array.from(state.poseDeg, (value) => Math.round(value * 100) / 100),
+  };
+}
+
+const api = {
+  get mode() { return state.mode; },
+  get ready() { return state.modelsReady; },
+  get cameraOn() { return state.cameraOn; },
+  get trackerReady() { return state.trackerReady; },
+  get hasFace() { return state.hasFace; },
+  get clean() { return state.clean; },
+  get fps() { return state.fps; },
+  get error() { return state.fatal || state.cameraError || state.trackerError; },
+  setMode,
+  setClean,
+  startCamera,
+  stopCamera,
+  debug: {
+    applyMocap(bs = {}, deg = [0, 0, 0], seconds = 5, snap = true) {
+      const cleanDeg = [Number(deg[0]) || 0, Number(deg[1]) || 0, Number(deg[2]) || 0];
+      state.debugOverride = { bs: { ...bs }, deg: cleanDeg, until: performance.now() + seconds * 1000 };
+      if (snap) {
+        gnmExpression(bs, state.mirror, 1.15, state.faceEma);
+        headBodyDriver = new HeadBodyDriver();
+        headPose.v = cleanDeg.slice();
+        state.poseDeg = cleanDeg.slice();
+        state.bodyOffsets = null;
+        state.overrideActive = true;
+        applyMocapValues(bs, cleanDeg, true, performance.now());
+      }
+      return true;
+    },
+    clearMocap() { state.debugOverride = null; },
+    snapshot() {
+      if (!models.body || !models.face) return false;
+      debugSnapshot = {
+        body: new Float32Array(models.body.positions.array),
+        face: new Float32Array(models.face.positions.array),
+      };
+      return true;
+    },
+    motion: debugMotion,
+    stats: debugStats,
+  },
+};
+window.__gnmEssence = api;
+
+async function boot() {
+  setupRenderer();
+  bindUi();
+  setBackground(params.get("bg") || "#000000");
+  setMode(state.mode, false);
+  setCameraUi();
+  resizeRenderer();
+  requestAnimationFrame(tick);
+  setLoadingDetail("Loading official GNM Body + GNM Head meshes…");
+  await Promise.all([ensureBodyModel(), ensureFaceModel()]);
+  setLoadingDetail("Preparing the blue meshes…");
+  solveBody(performance.now());
+  solveFace();
+  // Let one rendered frame land before removing the loading veil.
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  state.modelsReady = true;
+  nextSolveAt = 0;
+  document.body.classList.remove("loading");
+  setStatus("Ready · click Start camera");
+  if (state.autostart) startCamera();
+}
+
+boot().catch(showFatal);

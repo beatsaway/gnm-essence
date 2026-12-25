@@ -1,0 +1,11 @@
+{
+  "name": "gnm-body-face-essence",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Minimal raw blue GNM Body + GNM Face viewer driven by live webcam face mocap for OBS recording.",
+  "scripts": {
+    "start": "node serve.mjs",
+    "test": "node scripts/browser-check.mjs"
+  }
+}
