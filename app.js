@@ -517,7 +517,7 @@ async function startCamera() {
   let stream = null;
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      throw new Error("Camera access needs a secure context; open http://127.0.0.1:8130/, not a file:// page.");
+      throw new Error("Camera access needs a secure context; open the HTTPS Pages URL or http://127.0.0.1:8130/, not a file:// page.");
     }
     stream = await navigator.mediaDevices.getUserMedia({
       video: { width: { ideal: 960 }, height: { ideal: 720 }, facingMode: "user" },

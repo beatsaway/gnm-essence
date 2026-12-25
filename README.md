@@ -16,6 +16,22 @@ Everything visible is one `MeshStandardMaterial` in royal blue (`#1c67ff`), on a
 
 More captures: [blue body](tests/artifacts/gnm-body-blue.png) · [blue face](tests/artifacts/gnm-face-blue.png) · [portrait split](tests/artifacts/gnm-body-face-blue-portrait.png) · [normal HUD](tests/artifacts/gnm-essence-ui.png)
 
+## Hosted on GitHub Pages
+
+**https://beatsaway.github.io/gnm-essence/**
+
+The app is pure static files at the repository root; no build step or base-path setting is needed. GitHub Pages serves the repository's `main` branch root. The root `.nojekyll` file keeps the vendor/model assets unchanged. HTTPS is a secure context, so webcam access works on the Pages URL just like localhost.
+
+Hosted clean examples:
+
+```text
+https://beatsaway.github.io/gnm-essence/?view=body&clean=1&autostart=1
+https://beatsaway.github.io/gnm-essence/?view=face&clean=1&autostart=1
+https://beatsaway.github.io/gnm-essence/?view=both&clean=1&autostart=1
+```
+
+To enable Pages yourself: repository **Settings → Pages → Build and deployment → Source: Deploy from a branch → Branch: main / (root)**. No GitHub Action is required.
+
 ## Run
 
 No install or build step is needed; the small Node server only serves local files.
@@ -27,7 +43,7 @@ node serve.mjs
 
 Open **http://127.0.0.1:8130/**. Then click **Start camera** and allow webcam access.
 
-On Windows you can also double-click `start.bat` (or `start.bat 9000` for another port). `npm start` is the same server. Webcam access needs localhost/127.0.0.1, not a `file://` page.
+On Windows you can also double-click `start.bat` (or `start.bat 9000` for another port). `npm start` is the same server. Webcam access needs a secure context — `http://127.0.0.1` / `http://localhost` or the HTTPS Pages URL — not a `file://` page.
 
 The default page loads with the normal small HUD. The pure OBS view is the same page with a clean URL, below.
 
