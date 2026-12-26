@@ -1,18 +1,25 @@
 /**
- * Procedural upper-eyelid lashes for GNM Head.
+ * Procedural upper/lower eyelid lashes for GNM Head.
  *
- * Roots are barycentric anchors on the official skin triangles at the visible
- * upper-lid boundary (see gnm-lash-anchors.js). Each root is evaluated from the
- * current posed UV vertex positions, and the lash curl offsets are rotated by
- * the same joint rotations used by GNM's linear-blend skinning. That means
- * lashes follow identity, expressions, Hold-reset neutral rendering and head
- * pose without a separate simulation or asset.
+ * Roots are barycentric anchors on official skin triangles along the visible
+ * lid boundaries (see gnm-lash-anchors.js). Roots are recomputed from current
+ * posed UV vertices each solve; curl offsets are mapped through the local
+ * rest-to-posed skin triangle deformation. Lashes therefore follow identity,
+ * expressions, Hold-reset neutral rendering and head pose.
  */
 
 import { HEAD_LASH_ANCHORS } from "./gnm-lash-anchors.js";
 
-export const LASHES_PER_EYE = 50;
 export const LASH_RINGS = 5;
+export const DEFAULT_LASH_OPTIONS = { length: 1, style: "natural", density: 50, lower: true };
+export const LASH_STYLE_OPTIONS = [
+  { id: "natural", label: "Natural" },
+  { id: "straight", label: "Straight" },
+  { id: "cat", label: "Cat" },
+  { id: "doll", label: "Doll" },
+];
+
+function clamp(value, lo, hi) { return Math.max(lo, Math.min(hi, value)); }
 
 function hash(n) {
   const value = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
@@ -45,19 +52,52 @@ function localCoordinates(inverse, x, y, z) {
   ];
 }
 
-/** Deterministic rest-space curl for one lash: a tapered ribbon along a cubic Bézier. */
-function makeStrand(side, anchor, seed) {
+/** Evenly select `count` entries from a sorted anchor pool. */
+function pickEven(count, poolLength) {
+  const n = clamp(Math.round(count), 0, poolLength);
+  if (n <= 0) return [];
+  if (n === 1) return [Math.floor(poolLength / 2)];
+  const selected = [];
+  for (let i = 0; i < n; i++) selected.push(Math.round(i * (poolLength - 1) / (n - 1)));
+  return selected;
+}
+
+/** One tapered ribbon following a rest-space cubic Bézier from a lid root. */
+function makeStrand(side, anchor, seed, region, options) {
   const tOuter = anchor[6];
   const r0 = hash(seed + 1.31), r1 = hash(seed + 3.73), r2 = hash(seed + 8.17);
   const r3 = hash(seed + 13.21), r4 = hash(seed + 21.43), r5 = hash(seed + 34.97);
-  const length = (0.00425 + 0.00315 * Math.pow(tOuter, 0.8)) * (0.83 + 0.32 * r0);
-  // Inner lashes lean slightly toward the nose; outer lashes fan outward.
-  const tipX = side * length * ((tOuter - 0.18) * 0.48 + (r1 - 0.5) * 0.09);
-  const lift = 0.90 + 0.16 * r2;
+  const style = LASH_STYLE_OPTIONS.some((option) => option.id === options.style) ? options.style : "natural";
+  const lower = region === "lower";
+  const lengthFactor = clamp(Number(options.length) || 1, 0.45, 1.7);
+  let lengthBase = lower
+    ? 0.00235 + 0.00155 * Math.pow(tOuter, 0.8)
+    : 0.00425 + 0.00315 * Math.pow(tOuter, 0.8);
+  let fan = lower ? 0.30 : 0.48;
+  let lift = (lower ? 0.84 : 0.90) + 0.16 * r2;
+  let p1y = lower ? 0.20 : 0.29, p2y = lower ? 0.52 : 0.64;
+  let p1z = lower ? 0.32 : 0.43, p2z = lower ? 0.42 : 0.50, p3z = lower ? 0.25 : 0.32;
+  let widthBase = (lower ? 0.000165 : 0.00025) + (lower ? 0.000055 : 0.000085) * r3;
+  if (style === "straight") {
+    lift *= 0.72; fan *= 0.66;
+    p1y *= 0.84; p2y *= 0.83; p1z += 0.035; p2z += 0.065; p3z += 0.13;
+    lengthBase *= 0.96;
+  } else if (style === "cat") {
+    fan *= 1.55;
+    lengthBase *= 0.72 + 0.56 * tOuter;
+    lift *= 0.93;
+  } else if (style === "doll") {
+    lift *= 1.14; fan *= 0.88;
+    p1y *= 0.90; p2y *= 1.07; p2z *= 0.96; p3z *= 0.94;
+    lengthBase *= 1.03; widthBase *= 1.08;
+  }
+  const length = lengthBase * lengthFactor * (0.83 + 0.32 * r0);
+  const tipX = side * length * ((tOuter - 0.18) * fan + (r1 - 0.5) * 0.09);
+  const sign = lower ? -1 : 1;
   const p0 = [0, 0, 0];
-  const p1 = [tipX * 0.18, length * (0.29 + 0.03 * r3), length * (0.43 + 0.04 * r4)];
-  const p2 = [tipX * 0.62, length * (0.64 + 0.05 * r5), length * (0.50 + 0.03 * r4)];
-  const p3 = [tipX, length * lift, length * (0.32 + 0.07 * r5)];
+  const p1 = [tipX * 0.18, sign * length * (p1y + 0.03 * r3), length * (p1z + 0.04 * r4)];
+  const p2 = [tipX * 0.62, sign * length * (p2y + 0.05 * r5), length * (p2z + 0.03 * r4)];
+  const p3 = [tipX, sign * length * lift, length * (p3z + 0.07 * r5)];
   const curve = (t) => {
     const s = 1 - t;
     const b0 = s * s * s, b1 = 3 * s * s * t, b2 = 3 * s * t * t, b3 = t * t * t;
@@ -67,78 +107,69 @@ function makeStrand(side, anchor, seed) {
       b0 * p0[2] + b1 * p1[2] + b2 * p2[2] + b3 * p3[2],
     ];
   };
-  const halfWidth = 0.00025 + 0.000085 * r3;
   const rings = [];
   for (let k = 0; k < LASH_RINGS; k++) {
     const t = k / (LASH_RINGS - 1);
     const point = curve(t);
     const a = curve(Math.max(0, t - 0.04)), b = curve(Math.min(1, t + 0.04));
     const tangent = normalize(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    // Width lies mostly along the eyelid line, perpendicular to the strand and
-    // facing the front of the face; it rotates with the Head joints below.
     const widthDirection = normalize(...cross(0, 0, 1, ...tangent));
     const taper = Math.pow(1 - t, 0.8) * 0.94 + 0.06;
-    // At the tip the taper leaves a tiny 2% width so the ribbon still has a
-    // normalizable width direction without a degenerate zero-area end.
-    const width = halfWidth * taper;
-    rings.push({ point, width, widthDirection });
+    rings.push({ point, width: widthBase * taper, widthDirection });
   }
-  return { rings, length, tipX };
+  return { rings, length, tipX, region };
+}
+
+function restLocalRingSetup(ids, form, rest) {
+  const restAt = (id) => [rest[id * 3], rest[id * 3 + 1], rest[id * 3 + 2]];
+  const r0 = restAt(ids[0]), r1 = restAt(ids[1]), r2 = restAt(ids[2]);
+  const restA = [r1[0] - r0[0], r1[1] - r0[1], r1[2] - r0[2]];
+  const restB = [r2[0] - r0[0], r2[1] - r0[1], r2[2] - r0[2]];
+  const restN = normalize(...cross(...restA, ...restB));
+  const inverse = inverseBasis(restA, restB, restN);
+  for (const ring of form.rings) {
+    ring.localPoint = localCoordinates(inverse, ...ring.point);
+    ring.localWidthDirection = localCoordinates(inverse, ...ring.widthDirection);
+  }
+  return form;
+}
+
+/** Build strand list for current options. Upper density is hairs per eye. */
+function buildStrands(options) {
+  const density = clamp(Math.round(Number(options.density) || 50), 4, 80);
+  const lowerCount = options.lower ? Math.max(1, Math.round(density * 0.48)) : 0;
+  const strands = [];
+  for (const [side, eye] of [[-1, "left"], [1, "right"]]) {
+    for (const [region, count] of [["upper", density], ["lower", lowerCount]]) {
+      if (!count) continue;
+      const pool = HEAD_LASH_ANCHORS[region][eye];
+      for (const anchorIndex of pickEven(count, pool.length)) {
+        const anchor = pool[anchorIndex];
+        const ids = anchor.slice(0, 3), weights = anchor.slice(3, 6);
+        const seed = 1 + anchorIndex * 17 + (side > 0 ? 1000 : 0) + (region === "lower" ? 5000 : 0);
+        const form = makeStrand(side, anchor, seed, region, options);
+        strands.push({ side, eye, index: anchorIndex, ids, weights, ...form });
+      }
+    }
+  }
+  return strands;
+}
+
+function countsByEye(strands) {
+  const result = { upper: { left: 0, right: 0 }, lower: { left: 0, right: 0 } };
+  for (const strand of strands) result[strand.region][strand.eye]++;
+  return result;
 }
 
 /**
  * Create the dark lash layer and its per-frame updater.
- * @param {{THREE: any, model: any}} options
+ * @param {{THREE: any, model: any, options?: any}} args
  */
-export function createHeadLashRig({ THREE, model }) {
-  const solver = model.solver;
-  const vertexCount = solver.numVertices;
+export function createHeadLashRig({ THREE, model, options: initialOptions = {} }) {
   const rest = model.unpacked.templateVertices;
-  const restAt = (id) => [rest[id * 3], rest[id * 3 + 1], rest[id * 3 + 2]];
-  const strands = [];
-  let seed = 1;
-  for (const [side, anchors] of [[-1, HEAD_LASH_ANCHORS.left], [1, HEAD_LASH_ANCHORS.right]]) {
-    anchors.forEach((anchor, index) => {
-      const ids = anchor.slice(0, 3);
-      const weights = anchor.slice(3, 6);
-      const form = makeStrand(side, anchor, seed);
-      const r0 = restAt(ids[0]), r1 = restAt(ids[1]), r2 = restAt(ids[2]);
-      const restA = [r1[0] - r0[0], r1[1] - r0[1], r1[2] - r0[2]];
-      const restB = [r2[0] - r0[0], r2[1] - r0[1], r2[2] - r0[2]];
-      const restN = normalize(...cross(...restA, ...restB));
-      const inverse = inverseBasis(restA, restB, restN);
-      for (const ring of form.rings) {
-        ring.localPoint = localCoordinates(inverse, ...ring.point);
-        ring.localWidthDirection = localCoordinates(inverse, ...ring.widthDirection);
-      }
-      strands.push({
-        side, eye: side < 0 ? "left" : "right", index,
-        ids, weights: [...weights],
-        ...form,
-      });
-      seed += 17;
-    });
-  }
-
   const verticesPerStrand = LASH_RINGS * 2;
-  const vertexTotal = strands.length * verticesPerStrand;
-  const positions = new Float32Array(vertexTotal * 3);
-  const indices = new Uint16Array(strands.length * (LASH_RINGS - 1) * 6);
-  for (let s = 0; s < strands.length; s++) {
-    const base = s * verticesPerStrand;
-    for (let k = 0; k < LASH_RINGS - 1; k++) {
-      const a = base + k * 2, b = a + 2;
-      const out = (s * (LASH_RINGS - 1) + k) * 6;
-      indices[out] = a; indices[out + 1] = a + 1; indices[out + 2] = b;
-      indices[out + 3] = a + 1; indices[out + 4] = b + 1; indices[out + 5] = b;
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  const positionAttribute = new THREE.BufferAttribute(positions, 3);
-  positionAttribute.setUsage(THREE.DynamicDrawUsage);
-  geometry.setAttribute("position", positionAttribute);
-  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.31, 0.118), 0.055);
+  let options = { ...DEFAULT_LASH_OPTIONS, ...initialOptions };
+  let current = null;
   const material = new THREE.MeshBasicMaterial({
     color: new THREE.Color("#1a110e").convertSRGBToLinear(),
     side: THREE.DoubleSide,
@@ -147,15 +178,44 @@ export function createHeadLashRig({ THREE, model }) {
     polygonOffsetUnits: -2,
   });
   material.name = "gnm-lash-dark";
-  const mesh = new THREE.Mesh(geometry, material);
+  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
   mesh.name = "gnm-eyelashes";
   mesh.frustumCulled = false;
   mesh.renderOrder = 1;
   const parent = model.mesh.parent;
   if (parent) parent.add(mesh);
 
+  function buildGeometry() {
+    const strands = buildStrands(options);
+    for (const strand of strands) {
+      const ids = strand.ids;
+      const form = restLocalRingSetup(ids, strand, rest);
+      strand.rings = form.rings;
+    }
+    const positions = new Float32Array(strands.length * verticesPerStrand * 3);
+    const indices = new Uint16Array(strands.length * (LASH_RINGS - 1) * 6);
+    for (let s = 0; s < strands.length; s++) {
+      const base = s * verticesPerStrand;
+      for (let k = 0; k < LASH_RINGS - 1; k++) {
+        const a = base + k * 2, b = a + 2;
+        const out = (s * (LASH_RINGS - 1) + k) * 6;
+        indices[out] = a; indices[out + 1] = a + 1; indices[out + 2] = b;
+        indices[out + 3] = a + 1; indices[out + 4] = b + 1; indices[out + 5] = b;
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    const positionAttribute = new THREE.BufferAttribute(positions, 3);
+    positionAttribute.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute("position", positionAttribute);
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.303, 0.113), 0.055);
+    return { strands, geometry, positions, positionAttribute };
+  }
+
   function update() {
+    if (!current) return;
     const pos = model.positions.array;
+    const { strands, positions, positionAttribute } = current;
     for (let s = 0; s < strands.length; s++) {
       const strand = strands[s];
       const ids = strand.ids, bw = strand.weights;
@@ -164,9 +224,6 @@ export function createHeadLashRig({ THREE, model }) {
         const b = ids[a] * 3;
         rx += bw[a] * pos[b]; ry += bw[a] * pos[b + 1]; rz += bw[a] * pos[b + 2];
       }
-      // Local skin triangle deformation: rest triangle -> currently posed lid.
-      // This carries head rotation, identity and eyelid expressions into the
-      // lash curl, not just the root position.
       const c0 = ids[0] * 3, c1 = ids[1] * 3, c2 = ids[2] * 3;
       const colA = [pos[c1] - pos[c0], pos[c1 + 1] - pos[c0 + 1], pos[c1 + 2] - pos[c0 + 2]];
       const colB = [pos[c2] - pos[c0], pos[c2 + 1] - pos[c0 + 1], pos[c2 + 2] - pos[c0 + 2]];
@@ -199,23 +256,50 @@ export function createHeadLashRig({ THREE, model }) {
     positionAttribute.needsUpdate = true;
   }
 
-  function debugState() {
-    const first = strands[0], second = strands[50];
-    const tip = (strand) => {
-      const p = (strands.indexOf(strand) * LASH_RINGS + (LASH_RINGS - 1)) * 2;
-      return [positions[p * 3], positions[p * 3 + 1], positions[p * 3 + 2]];
-    };
-    const root = (strand) => {
-      const p = strands.indexOf(strand) * LASH_RINGS * 2;
-      return [positions[p * 3], positions[p * 3 + 1], positions[p * 3 + 2]];
-    };
+  function rebuild() {
+    const previous = mesh.geometry;
+    current = buildGeometry();
+    mesh.geometry = current.geometry;
+    if (previous) previous.dispose();
+    update();
+  }
+
+  function setOptions(next = {}) {
+    options = { ...options, ...next };
+    rebuild();
+  }
+
+  function sampleOf(strand) {
+    if (!strand) return null;
+    const base = current.strands.indexOf(strand) * verticesPerStrand;
+    const start = base * 3, tip = (base + (LASH_RINGS - 1) * 2) * 3;
     return {
-      visible: mesh.visible, strands: strands.length, meshVertices: vertexTotal,
-      modelVertices: vertexCount,
-      left: { strands: HEAD_LASH_ANCHORS.left.length, root: root(first), tip: tip(first) },
-      right: { strands: HEAD_LASH_ANCHORS.right.length, root: root(second), tip: tip(second) },
+      root: [current.positions[start], current.positions[start + 1], current.positions[start + 2]],
+      tip: [current.positions[tip], current.positions[tip + 1], current.positions[tip + 2]],
     };
   }
 
-  return { mesh, material, geometry, update, debugState, strands, vertexCount: vertexTotal };
+  function debugState() {
+    const strands = current.strands;
+    const counts = countsByEye(strands);
+    const firstFor = (region, eye) => strands.find((s) => s.region === region && s.eye === eye);
+    const left = sampleOf(firstFor("upper", "left")), right = sampleOf(firstFor("upper", "right"));
+    return {
+      visible: mesh.visible, strands: strands.length, meshVertices: current.positions.length / 3,
+      upper: counts.upper, lower: counts.lower,
+      left: { strands: counts.upper.left, ...left },
+      right: { strands: counts.upper.right, ...right },
+      lowerSamples: { left: sampleOf(firstFor("lower", "left")), right: sampleOf(firstFor("lower", "right")) },
+      options: { ...options },
+    };
+  }
+
+  rebuild();
+  return {
+    mesh, material, update, debugState, setOptions,
+    get options() { return { ...options }; },
+    get geometry() { return mesh.geometry; },
+    get strands() { return current.strands; },
+    get vertexCount() { return current.positions.length / 3; },
+  };
 }

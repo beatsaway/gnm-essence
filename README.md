@@ -1,6 +1,6 @@
 # GNM Essence — GNM Body + GNM Face mocap viewer
 
-A small standalone viewer for recording **GNM Body and GNM Face geometry** with live webcam mocap. The default look is raw blue geometry; an optional **Skin look** procedurally colours skin, lips, brows, eyes, teeth and tongue, and shows **procedural upper-eyelid lashes** (50 per eye). Real MediaPipe Pose/Hand tracking drives the arms and hands. It is deliberately just the visual pass: no scalp/body hair, outfits, photographic skin textures, editor, hair grooming, character library or video generator.
+A small standalone viewer for recording **GNM Body and GNM Face geometry** with live webcam mocap. The default look is raw blue geometry; an optional **Skin look** procedurally colours skin, lips, brows, eyes, teeth and tongue, and adds **procedural eyelashes and eyebrow hairs** with a tiny Groom popover. Real MediaPipe Pose/Hand tracking drives the arms and hands. It is deliberately just the visual pass: no scalp/body hair, outfits, photographic skin textures, editor, hair grooming, character library or video generator.
 
 **Hosted page:** https://beatsaway.github.io/gnm-essence/
 
@@ -41,7 +41,7 @@ The interface is one thin **44px, full-width** top strip:
 
 There is **no footer, hint bar or persistent status sentence**. `H` hides even the header for clean recording.
 
-Other keys: **`S`** opens Settings · **`Esc`** closes it · **`T`** toggles Blue ↔ Skin · **`L`** toggles the eyelashes in Skin look · **`G`** fullscreen · **`B`** background · **`H`** hide/show UI. `F` is layout only.
+Other keys: **`S`** opens Settings · **`Esc`** closes it / Groom · **`T`** toggles Blue ↔ Skin · **`L`** toggles lashes in Skin look · **`G`** fullscreen · **`B`** background · **`H`** hide/show UI. `F` is layout only. In Skin look the icon-only **Groom** button opens the Lashes/Brows controls.
 
 ### GNM parameters — Settings
 
@@ -193,21 +193,22 @@ Black background is the safest default for control/matte preprocessing. `&bg=00b
 ### Looks
 
 - **Blue** (default) — one royal-blue `MeshStandardMaterial` (`#1c67ff`) over the whole mesh, no textures. This is the clean control pass for OBS/ComfyUI.
-- **Skin** — `look=skin` or `T`. This is a **procedural vertex-colour look, not a photographic skin texture**. GNM Head gets warm skin shading, rose lips, brow/socket shading, brown irises, off-white sclera and teeth, and a pink tongue. GNMBody uses the same face-colour formulas on its own head plus the official inner-region palette for sclera/iris/pupil/teeth/gums/tongue. There are no hair strands, eyebrows as hair, pores or photo textures, and no colour picker yet.
+- **Skin** — `look=skin` or `T`. This is a **procedural vertex-colour look, not a photographic skin texture**. GNM Head gets warm skin shading, rose lips, brow/socket shading, brown irises, off-white sclera and teeth, and a pink tongue, plus procedural eyelashes and eyebrow hairs (see Groom below). GNMBody uses the same face-colour formulas on its own head plus the official inner-region palette for sclera/iris/pupil/teeth/gums/tongue. There are no scalp/body hair strands, pores or photo textures, and no colour picker yet.
 - Both looks use the same geometry and mocap; only the material palette and lighting change. Blue remains the default on every reload.
 
-#### Eyelashes
+#### Lashes & brows (Groom)
 
-GNM Head has a small procedural **upper-eyelid lash layer** in Skin look: **50 tapered lashes per eye** (100 strands, 1,000 vertices, 800 triangles). It is an original Three.js ribbon rig, not an imported lash asset or a simulation:
+In Skin look an **icon-only Groom button** sits between Blue and Settings. It opens a small two-tab popover with one-word labels — no explanatory copy in the UI. Values are session-only.
 
-- The 50 roots per eye are barycentric points on the official skin triangles, taken along the visible upper-lid boundary of the rest mesh (found by front-view ray casting against the eyeball surface). The static anchor table is `src/gnm-lash-anchors.js`.
-- Each lash is a five-ring tapered ribbon following a small rest-space cubic curl, with length/width/fan variation, longer outer lashes and a subtle inner-to-outer fan. It is dark matte brown (`gnm-lash-dark`).
-- Every solve recomputes each root from the current posed Head vertices and maps its curl through the local skin-triangle deformation. Lashes therefore follow identity, expression, Hold-reset neutral comparison and head turns. They are hidden in Blue look so that look stays a clean control pass.
-- Toggle them in Skin look with **`L`**, or start with `?lashes=0`. Only the upper lids have lashes; there are no lower lashes, no blink-aware downward curl, no wind/physics and no selectable lash style/density yet. On fully closed eyes the lashes remain more upright than a polished groom would be.
+- **Lashes** — `Length` 0.5–1.6×, `Style` Natural / Straight / Cat / Doll, `Density` 10–80 upper lashes per lid, and `Lower`. Default Natural, length 1, density 50 gives **50 upper + 24 lower lashes per eye** = 148 strands / 1,480 vertices. Lower density is about 48% of upper; max density gives 80 upper + 38 lower per eye. All lashes share the chosen length and style.
+- **Brows** — `Length` 0.5–1.6×, `Style` Natural / Straight / Arched / Bold, `Density` 0–180 hairs per brow. Default Natural, length 0.7, density 140 gives **140 hairs per brow** = 280 strands / 2,240 vertices. Density 0 removes the brow hair (the painted brow shading remains). Bold uses longer, thicker hair.
+- **Anchors/deformation** — Upper and lower lash roots are barycentric anchors on official skin triangles along the visible lid boundaries, found by front-view ray casting against the eyeball surface (`src/gnm-lash-anchors.js`: pools of 80 upper + 50 lower per eye). Brow roots are 180 per brow sampled on the frontmost skin inside the painted brow band (`src/gnm-brow-anchors.js`). Each solve recomputes roots from posed Head vertices and maps curl through the local skin-triangle deformation, so lashes and brow hairs follow identity, expressions, Hold-reset neutral comparison and head turns. Geometry is dark matte brown; both layers are hidden in Blue look.
+- **Actions** — `↺` resets both layers to defaults and lashes on; `×`, Esc or an outside click closes the popover. Opening Settings closes Groom. `L` or `?lashes=0` still toggles all lashes only; brow hair stays until its Density is 0 or the look leaves Skin. Changing a slider rebuilds that layer's lightweight ribbon geometry immediately.
+- **Limits** — No blink-aware downward curl, wind/physics, colour controls, per-eye differences or independent lower-lash style; on fully closed eyes the lashes stay more upright than a polished groom. Brow hairs are a stylised short-stroke layer, not strand-accurate grooming.
 
 ### Deliberately absent
 
-No scalp/body hair groom, clothes, accessories, background scene, character identity builder, face-builder controls, import/export or video generation. GNMBody's internal eyes/teeth etc. are present; its whole mesh is blue by default. The Skin look is vertex colour plus the small procedural upper-lash layer.
+No scalp/body hair groom, clothes, accessories, background scene, character identity builder, face-builder controls, import/export or video generation. GNMBody's internal eyes/teeth etc. are present; its whole mesh is blue by default. The Skin look is vertex colour plus the small procedural lash/brow hair layers.
 
 ## Limitations
 
@@ -235,7 +236,7 @@ Needs Node 22+ recommended (tested on Node 26; built-in WebSocket) and Chrome or
 - real **Start camera** → local MediaPipe Face + Pose + Hand models all ready;
 - all **ten angle keys `0`–`9`** via actual key events: both panels use the chosen yaw/elevation and Both layout remains unchanged;
 - **`F` cycles layout** Both → Face → Body → Both while keeping angle 0, and the layout button text tracks it;
-- **Skin look + lashes**: both meshes switch to vertex-coloured `gnm-skin-look`, both colour attributes exist, palette present; GNM Head then has 2 meshes, the procedural lash layer is visible with 100 strands / 1,000 mesh vertices (50 per eye), roots/tips move when the eyelids move, the `L` key toggles it, and `T` returns to Blue where lashes hide again; blue starts with the lash layer hidden;
+- **Skin look + Groom**: both meshes switch to vertex-coloured `gnm-skin-look`; GNM Head then has 3 meshes (skin/eyes, lashes, brow hairs). Defaults show 148 lash strands (50 upper + 24 lower per eye; 1,480 vertices) and 280 brow hairs (140 per brow; 2,240 vertices); upper/lower lash roots and tips move with the eyelids; `L` hides lashes only; Blue hides both layers and the Groom icon. The real icon/popover controls are exercised: lash Length 1.4× scales tip distance ~1.4×; Cat vs Straight changes the tip; Density 80 gives 236 strands (80 upper + 38 lower per eye); Lower off leaves 160 upper-only strands; Brows density 180 gives 360 strands / 2,880 vertices; Bold vs Straight changes a brow tip; reset restores 148 lashes / 280 brows and defaults; Escape closes the popover;
 - **Settings drawer** via the real header button: 332 parameter inputs exist = Head 253 identity slots + 21 expression, Body 42 identity + 16 expression; default Head tier Auto resolves on this machine to Balanced 32D with 32 active Head identity rows and 10 visible Head groups; Head/Body tabs; full-width header stays, canvas yields room, Both remains side-by-side on desktop;
 - **Head identity detail tiers** via the actual selector: options Auto / Classic 10D / Balanced 32D / High 96D / Full 253D; Classic 10D, High 96D, and Full 253D activate 10, 96 and 253 identity rows; zero-valued extra rows leave geometry unchanged; at Full, official extended slider **Head 006** (index 11) moves 18,434 vertices; switching down to Classic hides that row while preserving its value; Reset clears it; Balanced 32D is restored for the rest of the check;
 - Head identity PC 1 moves all 18,437 Head vertices (max ≈ 1.73 cm); Head expression offset moves 6,418 Head vertices; Body identity PC moves 30k+ Body vertices and leaves the separate Head untouched (0 change); Body expression offset moves 30k+ Body vertices; Reset returns all four vectors to zero; Esc closes and S toggles;
@@ -248,7 +249,7 @@ Needs Node 22+ recommended (tested on Node 26; built-in WebSocket) and Chrome or
 - clean **autostart** URL works for OBS-style use;
 - portrait Both becomes body-top / face-bottom (800×1340 test).
 
-The check writes the screenshots in `tests/artifacts/`, including the [0–9 angle sheet](tests/artifacts/gnm-shots-0-9.png), [Skin look with lashes](tests/artifacts/gnm-body-face-skin.png), [face close-up with lashes](tests/artifacts/gnm-face-skin.png), [Settings Head](tests/artifacts/gnm-settings-head.png), [Settings Body](tests/artifacts/gnm-settings-body.png), [Head Full 253D](tests/artifacts/gnm-head-tier-253d.png), [Photo reveal panel](tests/artifacts/gnm-photo-panel.png), [Photo applied](tests/artifacts/gnm-photo-applied.png), and [tracked arms](tests/artifacts/gnm-body-face-blue-tracked.png). The fake camera is a test pattern; injected expression + Pose/Hand landmarks are what prove the solver path. Live app frames use the same downstream `applyMocapValues`, `retargetBody`, and GNMBody solve functions.
+The check writes the screenshots in `tests/artifacts/`, including the [0–9 angle sheet](tests/artifacts/gnm-shots-0-9.png), [Skin look with lashes + brows](tests/artifacts/gnm-body-face-skin.png), [face close-up](tests/artifacts/gnm-face-skin.png), [Groom popover](tests/artifacts/gnm-groom-popover.png), [Settings Head](tests/artifacts/gnm-settings-head.png), [Settings Body](tests/artifacts/gnm-settings-body.png), [Head Full 253D](tests/artifacts/gnm-head-tier-253d.png), [Photo reveal panel](tests/artifacts/gnm-photo-panel.png), [Photo applied](tests/artifacts/gnm-photo-applied.png), and [tracked arms](tests/artifacts/gnm-body-face-blue-tracked.png). The fake camera is a test pattern; injected expression + Pose/Hand landmarks are what prove the solver path. Live app frames use the same downstream `applyMocapValues`, `retargetBody`, and GNMBody solve functions.
 
 Manual real-photo QA (not part of `npm test`, since the photos are not vendored): two public hands-raised photos were run through the actual local Pose + Hand models. Both returned 33 landmarks; the webcam-style upper-body photo returned one Hand. Its raised hand mapped to `l_arm_lift ≈ 52.5`, `l_elbow ≈ 105`, while the hiker with both arms up mapped both to `arm_lift = 92`. This confirms live Pose results are now being read and drive the Body rather than being silently dropped.
 
@@ -260,8 +261,10 @@ Manual real-photo QA (not part of `npm test`, since the photos are not vendored)
 | `src/bodyMotion.js` | GNM Body pose map, idle values and head-driven gesture values (adapted from `gnm_v4`) |
 | `src/body-tracker.js` | MediaPipe Pose + Hand landmarkers and conservative `retargetBody` arm/elbow/finger mapper |
 | `src/gnm-look.js` | procedural Skin-look vertex colours for GNM Body and GNM Head |
-| `src/gnm-lashes.js` | original procedural 50-per-eye upper-eyelid lash ribbons; anchors, local skin-deformation mapping and per-frame update |
-| `src/gnm-lash-anchors.js` | 100 rest-pose barycentric lash root anchors on official GNM Head skin triangles (ray-cast upper-lid boundary) |
+| `src/gnm-lashes.js` | original procedural upper/lower eyelid lash ribbons with length, style, density and lower-lash controls; local skin-deformation mapping and per-frame update |
+| `src/gnm-lash-anchors.js` | rest-pose barycentric lash root pools on official GNM Head skin triangles: 80 upper + 50 lower per eye (ray-cast lid boundaries) |
+| `src/gnm-brows.js` | original procedural eyebrow hair ribbons with length, style and density controls; anchored to the painted brow band |
+| `src/gnm-brow-anchors.js` | 180 rest-pose barycentric brow hair root anchors per brow on official GNM Head skin triangles |
 | `src/gnm-params.js` | official GNM Head/Body parameter labels, groups and ranges, plus the fitted face-sync approximation matrices |
 | `src/gnm-head-tiers.js` | lazy GNM Head v4 identity tiers (Classic 10D → Balanced 32D → High 96D → Full 253D) and expanded GNMSolver construction |
 | `src/photo-identity.js` | photo landmark metrics → seven damped shape macros → ten GNM Head identity values (adapted from local GNM Studio's scanner) |

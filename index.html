@@ -35,11 +35,42 @@
         <span id="status" role="status">Loading meshes…</span>
         <button type="button" id="start-camera" class="primary">Start camera</button>
         <button type="button" id="look-btn" aria-pressed="false" title="Blue / Skin (T)">Skin</button>
+        <button type="button" id="groom-btn" class="groom-btn" aria-label="Lashes and brows" title="Lashes & brows" aria-expanded="false" aria-controls="groom-popover" hidden>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <path d="M2.8 14.2c3.2-4.4 7.1-6.4 12-6.4 2.2 0 4.2.5 6.4 1.6"/>
+            <path d="M6 13.1 4.1 9.6M9.6 11.1 8.7 7.2M13.4 10.3l.3-4.2M17.3 10.8l1.7-3.8"/>
+            <path d="M3.8 6.4c3.7-2.9 8.6-3.8 14.6-2.1"/>
+          </svg>
+        </button>
         <button type="button" id="settings-btn" aria-expanded="false" aria-controls="settings-panel" title="GNM parameters (S)">Settings</button>
         <button type="button" id="fullscreen-btn" title="Fullscreen (G)">Fullscreen</button>
         <button type="button" id="hide-ui-btn" title="Hide interface (H)">Hide UI</button>
       </div>
     </header>
+
+    <section id="groom-popover" class="groom-popover" aria-label="Lashes and brows" hidden>
+      <div class="groom-top">
+        <div class="groom-tabs" role="tablist" aria-label="Groom">
+          <button type="button" role="tab" data-groom-tab="lashes" aria-selected="true">Lashes</button>
+          <button type="button" role="tab" data-groom-tab="brows" aria-selected="false">Brows</button>
+        </div>
+        <div class="groom-tools">
+          <button type="button" id="groom-reset" aria-label="Reset lashes and brows" title="Reset">↺</button>
+          <button type="button" id="groom-close" aria-label="Close" title="Close (Esc)">×</button>
+        </div>
+      </div>
+      <div id="groom-lashes" class="groom-pane" data-groom-pane="lashes">
+        <label class="groom-row"><span>Length</span><input id="lash-length" type="range" min="0.5" max="1.6" step="0.05" value="1" aria-label="Lash length"><output id="lash-length-out">1.0</output></label>
+        <label class="groom-row"><span>Style</span><select id="lash-style" aria-label="Lash style"><option value="natural">Natural</option><option value="straight">Straight</option><option value="cat">Cat</option><option value="doll">Doll</option></select></label>
+        <label class="groom-row"><span>Density</span><input id="lash-density" type="range" min="10" max="80" step="1" value="50" aria-label="Lash density, hairs per upper lid"><output id="lash-density-out">50</output></label>
+        <label class="groom-check"><input id="lash-lower" type="checkbox" checked><span>Lower</span></label>
+      </div>
+      <div id="groom-brows" class="groom-pane" data-groom-pane="brows" hidden>
+        <label class="groom-row"><span>Length</span><input id="brow-length" type="range" min="0.5" max="1.6" step="0.05" value="0.7" aria-label="Brow length"><output id="brow-length-out">0.70</output></label>
+        <label class="groom-row"><span>Style</span><select id="brow-style" aria-label="Brow style"><option value="natural">Natural</option><option value="straight">Straight</option><option value="arched">Arched</option><option value="bold">Bold</option></select></label>
+        <label class="groom-row"><span>Density</span><input id="brow-density" type="range" min="0" max="180" step="10" value="140" aria-label="Brow density, hairs per brow"><output id="brow-density-out">140</output></label>
+      </div>
+    </section>
 
     <aside id="settings-panel" aria-label="GNM parameters" aria-hidden="true">
       <div class="settings-top">

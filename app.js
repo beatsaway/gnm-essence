@@ -4,7 +4,8 @@ import { gnmExpression } from "./src/config.js";
 import { applyBodyPose, idleValues } from "./src/bodyMotion.js";
 import { BodyTracker, retargetBody } from "./src/body-tracker.js";
 import { LOOK, paintHeadSkin, paintBodySkin } from "./src/gnm-look.js";
-import { createHeadLashRig } from "./src/gnm-lashes.js";
+import { DEFAULT_LASH_OPTIONS, LASH_STYLE_OPTIONS, createHeadLashRig } from "./src/gnm-lashes.js";
+import { DEFAULT_BROW_OPTIONS, BROW_STYLE_OPTIONS, createHeadBrowRig } from "./src/gnm-brows.js";
 import { FACE_SYNC, PARAM_COUNTS, parameterDefinition, parameterGroupsFor, registerHeadTierDefinitions } from "./src/gnm-params.js";
 import { PHOTO_MACRO_SCALE, PHOTO_MACROS, suggestIdentityFromLandmarks } from "./src/photo-identity.js";
 import {
@@ -54,6 +55,15 @@ const state = {
   mirror: params.get("mirror") !== "0",
   gestures: params.get("gestures") !== "0",
   lashes: params.get("lashes") !== "0",
+  lashLength: DEFAULT_LASH_OPTIONS.length,
+  lashStyle: DEFAULT_LASH_OPTIONS.style,
+  lashDensity: DEFAULT_LASH_OPTIONS.density,
+  lashLower: DEFAULT_LASH_OPTIONS.lower,
+  browLength: DEFAULT_BROW_OPTIONS.length,
+  browStyle: DEFAULT_BROW_OPTIONS.style,
+  browDensity: DEFAULT_BROW_OPTIONS.density,
+  groomOpen: false,
+  groomTab: "lashes",
   cameraOn: false,
   starting: false,
   trackerReady: false,
@@ -267,10 +277,15 @@ function setLook(look, updateUrl = true) {
 function toggleLook() { setLook(state.look === "skin" ? "blue" : "skin"); }
 
 function updateLashVisibility() {
-  const visible = state.look === "skin" && state.lashes;
+  const skin = state.look === "skin";
+  const visible = skin && state.lashes;
   for (const model of Object.values(models)) {
     if (model?.lashes) model.lashes.mesh.visible = visible;
+    if (model?.brows) model.brows.mesh.visible = skin;
   }
+  const button = $("#groom-btn");
+  if (button) button.hidden = !skin;
+  if (!skin && state.groomOpen) setGroomOpen(false);
 }
 
 function setLashes(on, updateUrl = true) {
@@ -282,6 +297,87 @@ function setLashes(on, updateUrl = true) {
     history.replaceState(null, "", url.href);
   }
   updateLashVisibility();
+}
+
+function lashOptions() {
+  return { length: state.lashLength, style: state.lashStyle, density: state.lashDensity, lower: state.lashLower };
+}
+
+function browOptions() {
+  return { length: state.browLength, style: state.browStyle, density: state.browDensity };
+}
+
+function updateGroomRigs() {
+  if (models.face?.lashes) models.face.lashes.setOptions(lashOptions());
+  if (models.face?.brows) models.face.brows.setOptions(browOptions());
+}
+
+function syncGroomControls() {
+  const setValue = (id, value) => { const input = $(`#${id}`); if (input) input.value = String(value); };
+  const setChecked = (id, value) => { const input = $(`#${id}`); if (input) input.checked = !!value; };
+  const setText = (id, value) => { const output = $(`#${id}`); if (output) output.textContent = String(value); };
+  setValue("lash-length", state.lashLength); setText("lash-length-out", state.lashLength.toFixed(2));
+  setValue("lash-style", state.lashStyle);
+  setValue("lash-density", state.lashDensity); setText("lash-density-out", state.lashDensity);
+  setChecked("lash-lower", state.lashLower);
+  setValue("brow-length", state.browLength); setText("brow-length-out", state.browLength.toFixed(2));
+  setValue("brow-style", state.browStyle);
+  setValue("brow-density", state.browDensity); setText("brow-density-out", state.browDensity);
+  for (const tab of document.querySelectorAll("[data-groom-tab]")) {
+    tab.setAttribute("aria-selected", tab.dataset.groomTab === state.groomTab ? "true" : "false");
+  }
+  for (const pane of document.querySelectorAll("[data-groom-pane]")) {
+    pane.hidden = pane.dataset.groomPane !== state.groomTab;
+  }
+}
+
+function setGroomTab(tab) {
+  if (tab !== "lashes" && tab !== "brows") return;
+  state.groomTab = tab;
+  syncGroomControls();
+}
+
+function setGroomOpen(open) {
+  const next = !!open && state.look === "skin";
+  if (next && state.settingsOpen) setSettingsOpen(false);
+  state.groomOpen = next;
+  const popover = $("#groom-popover");
+  const button = $("#groom-btn");
+  if (popover) popover.hidden = !next;
+  if (button) button.setAttribute("aria-expanded", next ? "true" : "false");
+  if (next) syncGroomControls();
+}
+
+function applyGroomControl(input) {
+  if (!input?.id) return;
+  const number = Number(input.value);
+  switch (input.id) {
+    case "lash-length": state.lashLength = Math.max(0.5, Math.min(1.6, number)); break;
+    case "lash-style": state.lashStyle = LASH_STYLE_OPTIONS.some((option) => option.id === input.value) ? input.value : "natural"; break;
+    case "lash-density": state.lashDensity = Math.max(10, Math.min(80, Math.round(number))); break;
+    case "lash-lower": state.lashLower = !!input.checked; break;
+    case "brow-length": state.browLength = Math.max(0.5, Math.min(1.6, number)); break;
+    case "brow-style": state.browStyle = BROW_STYLE_OPTIONS.some((option) => option.id === input.value) ? input.value : "natural"; break;
+    case "brow-density": state.browDensity = Math.max(0, Math.min(180, Math.round(number))); break;
+    default: return;
+  }
+  updateGroomRigs();
+  syncGroomControls();
+}
+
+function resetGroom() {
+  Object.assign(state, {
+    lashLength: DEFAULT_LASH_OPTIONS.length, lashStyle: DEFAULT_LASH_OPTIONS.style,
+    lashDensity: DEFAULT_LASH_OPTIONS.density, lashLower: DEFAULT_LASH_OPTIONS.lower,
+    browLength: DEFAULT_BROW_OPTIONS.length, browStyle: DEFAULT_BROW_OPTIONS.style,
+    browDensity: DEFAULT_BROW_OPTIONS.density, lashes: true,
+  });
+  const url = new URL(location.href);
+  url.searchParams.delete("lashes");
+  history.replaceState(null, "", url.href);
+  updateGroomRigs();
+  updateLashVisibility();
+  syncGroomControls();
 }
 
 /** Write one official GNM parameter and update its slider/value readout. */
@@ -395,6 +491,7 @@ function setSettingsTab(actor, scrollToTop = true) {
 
 function setSettingsOpen(open) {
   state.settingsOpen = !!open;
+  if (state.settingsOpen && state.groomOpen) setGroomOpen(false);
   if (state.settingsOpen && state.clean) setClean(false);
   const panel = $("#settings-panel");
   const button = $("#settings-btn");
@@ -1126,7 +1223,8 @@ async function ensureFaceModel() {
     translation: new Float32Array(3),
     triangles: Math.floor(indices.length / 3),
   };
-  models.face.lashes = createHeadLashRig({ THREE, model: models.face });
+  models.face.lashes = createHeadLashRig({ THREE, model: models.face, options: lashOptions() });
+  models.face.brows = createHeadBrowRig({ THREE, model: models.face, options: browOptions() });
   updateLashVisibility();
   return models.face;
 }
@@ -1200,6 +1298,7 @@ function solveFace() {
   model.positions.needsUpdate = true;
   model.normals.needsUpdate = true;
   if (model.lashes) model.lashes.update();
+  if (model.brows) model.brows.update();
 }
 
 function applyMocapValues(bs, deg, hasFace, now) {
@@ -1454,6 +1553,19 @@ function bindUi() {
   $("#angle-select")?.addEventListener("change", (event) => setShot(event.currentTarget.value));
   $("#layout-btn")?.addEventListener("click", cycleLayout);
   $("#look-btn")?.addEventListener("click", toggleLook);
+  $("#groom-btn")?.addEventListener("click", () => setGroomOpen(!state.groomOpen));
+  $("#groom-close")?.addEventListener("click", () => setGroomOpen(false));
+  $("#groom-reset")?.addEventListener("click", resetGroom);
+  $("#groom-popover")?.addEventListener("input", (event) => applyGroomControl(event.target));
+  $("#groom-popover")?.addEventListener("change", (event) => applyGroomControl(event.target));
+  for (const tab of document.querySelectorAll("[data-groom-tab]")) {
+    tab.addEventListener("click", () => setGroomTab(tab.dataset.groomTab));
+  }
+  document.addEventListener("pointerdown", (event) => {
+    if (!state.groomOpen) return;
+    if ($("#groom-popover")?.contains(event.target) || $("#groom-btn")?.contains(event.target)) return;
+    setGroomOpen(false);
+  });
   $("#start-camera")?.addEventListener("click", startCamera);
   $("#clean-start-btn")?.addEventListener("click", startCamera);
   $("#fullscreen-btn")?.addEventListener("click", toggleFullscreen);
@@ -1529,6 +1641,11 @@ function bindUi() {
       else setSettingsOpen(false);
       return;
     }
+    if (key === "escape" && state.groomOpen) {
+      event.preventDefault();
+      setGroomOpen(false);
+      return;
+    }
     if (event.target instanceof Element
       && event.target.closest("input, select, textarea, [contenteditable='true']")) return;
     if (key === "s") { event.preventDefault(); setSettingsOpen(!state.settingsOpen); return; }
@@ -1594,6 +1711,8 @@ function debugStats() {
     shotLabel: SHOTS[state.shot].label,
     look: state.look,
     lashes: models.face?.lashes ? models.face.lashes.debugState() : null,
+    brows: models.face?.brows ? models.face.brows.debugState() : null,
+    groom: { open: state.groomOpen, tab: state.groomTab, lash: lashOptions(), brow: browOptions() },
     headTier: state.headTier,
     headTierResolved: state.headTierResolved,
     headTierDimensions: state.headTierDimensions,
@@ -1669,6 +1788,7 @@ const api = {
   get settingsOpen() { return state.settingsOpen; },
   get headTier() { return state.headTierResolved; },
   get lashes() { return state.lashes; },
+  get groomOpen() { return state.groomOpen; },
   get error() { return state.fatal || state.cameraError || state.trackerError || state.bodyTrackerError; },
   setMode,
   setShot,
@@ -1676,6 +1796,8 @@ const api = {
   cycleLayout,
   setLook,
   setLashes,
+  setGroomOpen,
+  resetGroom,
   setClean,
   startCamera,
   stopCamera,
@@ -1734,6 +1856,7 @@ async function boot() {
   bindUi();
   await loadHeadTierManifestData();
   buildSettings();
+  syncGroomControls();
   setBackground(params.get("bg") || "#000000");
   setShot(state.shot, false);
   setLayout(state.layout, false);
