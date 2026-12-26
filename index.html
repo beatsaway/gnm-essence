@@ -35,10 +35,25 @@
         <span id="status" role="status">Loading meshes…</span>
         <button type="button" id="start-camera" class="primary">Start camera</button>
         <button type="button" id="look-btn" aria-pressed="false" title="Blue / Skin (T)">Skin</button>
+        <button type="button" id="settings-btn" aria-expanded="false" aria-controls="settings-panel" title="GNM parameters (S)">Settings</button>
         <button type="button" id="fullscreen-btn" title="Fullscreen (G)">Fullscreen</button>
         <button type="button" id="hide-ui-btn" title="Hide interface (H)">Hide UI</button>
       </div>
     </header>
+
+    <aside id="settings-panel" aria-label="GNM parameters" aria-hidden="true">
+      <div class="settings-top">
+        <div class="settings-tabs" role="tablist" aria-label="GNM model">
+          <button type="button" role="tab" data-settings-tab="head" aria-selected="true">Head</button>
+          <button type="button" role="tab" data-settings-tab="body" aria-selected="false">Body</button>
+        </div>
+        <div class="settings-actions">
+          <button type="button" id="settings-reset" title="Reset all GNM parameters">Reset</button>
+          <button type="button" id="settings-close" aria-label="Close settings" title="Close (Esc)">×</button>
+        </div>
+      </div>
+      <div id="settings-scroll" class="settings-scroll"></div>
+    </aside>
 
     <section id="loading" aria-live="polite">
       <div class="loading-card">

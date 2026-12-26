@@ -10,5 +10,6 @@ This folder is a small integration viewer. It includes or reuses the following c
 | **Three.js r134** — `assets/vendor/three.min.js` | Three.js (MIT), copied from local `gnm_v4` vendor folder | **MIT**; `assets/vendor/LICENSE.three.txt` |
 | **Mocap/expression helpers** — `src/config.js`, `src/pose.js`, `src/head-body-driver.js`, plus pose-map/idle adaptation in `src/bodyMotion.js` | Adapted from the local `gnm_v4` GNM Studio project | Project-local code; no separate third-party licence asserted here |
 | **Procedural skin-look palette/formulas** — `src/gnm-look.js` | GNM Head painting adapted from the local `3DGEN_RGNM` GNM-head renderer; GNM Body inner-region palette uses GNM's official browser data | Project-local adaptation of the GNM reference implementation; no photo textures or external paint assets |
+| **GNM parameter schema/labels** — `src/gnm-params.js` | Labels, groups and slider ranges mirrored from the official GNM Body/Head browser widgets | Project-local schema; official GNM data remains Apache-2.0 as above |
 
 The GNM and MediaPipe assets remain the property of their respective authors. This viewer is not affiliated with or endorsed by Google or MediaPipe. See the README files in `assets/models/body` and `assets/models/head` for the original provenance and upstream links.

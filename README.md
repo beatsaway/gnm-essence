@@ -6,7 +6,7 @@ A small standalone viewer for recording **GNM Body and GNM Face geometry** with 
 
 ![GNM Essence — blue Body raising tracked arms with blue Face close-up](tests/artifacts/gnm-body-face-blue-tracked.png)
 
-More captures: [Skin look](tests/artifacts/gnm-body-face-skin.png) · [blue Face](tests/artifacts/gnm-face-blue.png) · [tracked arms, body layout](tests/artifacts/gnm-body-blue-tracked.png) · [0–9 angle sheet](tests/artifacts/gnm-shots-0-9.png) · [portrait split](tests/artifacts/gnm-body-face-blue-portrait.png) · [compact header](tests/artifacts/gnm-essence-ui.png)
+More captures: [Skin look](tests/artifacts/gnm-body-face-skin.png) · [blue Face](tests/artifacts/gnm-face-blue.png) · [tracked arms, body layout](tests/artifacts/gnm-body-blue-tracked.png) · [0–9 angle sheet](tests/artifacts/gnm-shots-0-9.png) · [portrait split](tests/artifacts/gnm-body-face-blue-portrait.png) · [compact header](tests/artifacts/gnm-essence-ui.png) · [Settings Head](tests/artifacts/gnm-settings-head.png) · [Settings Body](tests/artifacts/gnm-settings-body.png)
 
 ## Layout and camera angles are separate
 
@@ -36,12 +36,27 @@ The interface is one thin **44px, full-width** top strip:
 
 - **Angle dropdown** — the ten shared angles `0`–`9`
 - **Layout button** — `Both` / `Face` / `Body`; click it or press `F`
-- **Start camera / Skin / Fullscreen / Hide UI** actions
+- **Start camera / Skin / Settings / Fullscreen / Hide UI** actions
 - A tiny state dot (hover for its status text; errors show text)
 
 There is **no footer, hint bar or persistent status sentence**. `H` hides even the header for clean recording.
 
-Other keys: **`T`** toggles Blue ↔ Skin · **`G`** fullscreen · **`B`** background · **`H`** hide/show UI. `F` is layout only.
+Other keys: **`S`** opens Settings · **`Esc`** closes it · **`T`** toggles Blue ↔ Skin · **`G`** fullscreen · **`B`** background · **`H`** hide/show UI. `F` is layout only.
+
+### GNM parameters — Settings
+
+Click **Settings** or press **`S`**. The right-hand drawer has **Head** and **Body** tabs, collapsible parameter groups, a value readout per slider and one **Reset** button. The canvas narrows to stay visible beside the drawer (still side-by-side on desktop); closing it restores full width. `Esc` or the **×** closes it.
+
+The controls are the official browser-bundle interactive parameter sets, using the official labels and ranges:
+
+- **Head (31 controls)** — identity: Head shape PC 1–5, Teeth PC 1–3, Eyeball PC 1–2. Expression offsets: Left eye 1–5, Right eye 1–5, Lower face 1–5, Tongue 1–4 + Tongue mean, Pupil dilation.
+- **Body (58 controls)** — identity: Skeleton PC 1–8, Bone scale (spine/neck/shoulder/upper arm/forearm/hip/thigh/shin length), Body build PC 1–8, Face build PC 1–10, Hands PC 1–8. Expression offsets: left/right eye 1–4, lower face 1–5, Tongue mean, Tongue 1, Pupils.
+- Typical range is **−3…3** in **0.05** steps; Head **Tongue mean** uses the official **−0.5…1.5** range.
+- **Identity sliders write the solver's identity vector directly** — changing Head shape deforms the GNM Head; changing Body build / Face build / Bone scale / Hand PCs deforms GNMBody. Head and Body identity vectors are separate.
+- **Expression sliders are offsets added to the live GNM expression** (or to neutral when the camera is off). They coexist with mocap; **Reset** (or double-clicking a slider) sets everything back to 0 so mocap/neutral expression returns.
+- **Pose is not duplicated here:** arm/hand pose and head turns remain driven by mocap, idle or fallback gestures. Values are session-only; a reload returns the mean GNM identity and zero expression offsets.
+
+Head/Body parameter values and counts are available through the debug surface below (`debug.parameters()`, `debug.setParameter(...)`, `debug.resetParameters(...)`).
 
 ## Open and run
 
@@ -168,12 +183,14 @@ Needs Node 22+ recommended (tested on Node 26; built-in WebSocket) and Chrome or
 - all **ten angle keys `0`–`9`** via actual key events: both panels use the chosen yaw/elevation and Both layout remains unchanged;
 - **`F` cycles layout** Both → Face → Body → Both while keeping angle 0, and the layout button text tracks it;
 - **Skin look**: both meshes switch to vertex-coloured `gnm-skin-look`, both colour attributes exist, palette present; `T` returns to blue;
+- **Settings drawer** via the real header button: 89 sliders = Head 10 identity + 21 expression, Body 42 identity + 16 expression; Head/Body tabs; full-width header stays, canvas yields room, Both remains side-by-side on desktop;
+- Head identity PC 1 moves all 18,437 Head vertices (max ≈ 1.73 cm); Head expression offset moves 6,418 Head vertices; Body identity PC moves 30k+ Body vertices and leaves the separate Head untouched (0 change); Body expression offset moves 30k+ Body vertices; Reset returns all four vectors to zero; Esc closes and S toggles;
 - injected face mocap and injected raised-arm/fist Pose+Hand landmarks move GNMBody and GNM Face (thresholds, not fragile exact counts);
 - direct live-Pose regression guards: `poseLandmarksOf` reads the real `poseResult.landmarks` shape (and wrapped `poseLandmarks`); a screen-right raised-arm probe maps to GNM's left arm (`l_arm_lift > 80`, `l_elbow > 50`) and the occluded opposite arm is not driven;
 - clean **autostart** URL works for OBS-style use;
 - portrait Both becomes body-top / face-bottom (800×1340 test).
 
-The check writes the screenshots in `tests/artifacts/`, the [0–9 angle sheet](tests/artifacts/gnm-shots-0-9.png), [Skin look](tests/artifacts/gnm-body-face-skin.png), and [tracked arms](tests/artifacts/gnm-body-face-blue-tracked.png). The fake camera is a test pattern; injected expression + Pose/Hand landmarks are what prove the solver path. Live app frames use the same downstream `applyMocapValues`, `retargetBody`, and GNMBody solve functions.
+The check writes the screenshots in `tests/artifacts/`, including the [0–9 angle sheet](tests/artifacts/gnm-shots-0-9.png), [Skin look](tests/artifacts/gnm-body-face-skin.png), [Settings Head](tests/artifacts/gnm-settings-head.png), [Settings Body](tests/artifacts/gnm-settings-body.png), and [tracked arms](tests/artifacts/gnm-body-face-blue-tracked.png). The fake camera is a test pattern; injected expression + Pose/Hand landmarks are what prove the solver path. Live app frames use the same downstream `applyMocapValues`, `retargetBody`, and GNMBody solve functions.
 
 Manual real-photo QA (not part of `npm test`, since the photos are not vendored): two public hands-raised photos were run through the actual local Pose + Hand models. Both returned 33 landmarks; the webcam-style upper-body photo returned one Hand. Its raised hand mapped to `l_arm_lift ≈ 52.5`, `l_elbow ≈ 105`, while the hiker with both arms up mapped both to `arm_lift = 92`. This confirms live Pose results are now being read and drive the Body rather than being silently dropped.
 
@@ -185,6 +202,7 @@ Manual real-photo QA (not part of `npm test`, since the photos are not vendored)
 | `src/bodyMotion.js` | GNM Body pose map, idle values and head-driven gesture values (adapted from `gnm_v4`) |
 | `src/body-tracker.js` | MediaPipe Pose + Hand landmarkers and conservative `retargetBody` arm/elbow/finger mapper |
 | `src/gnm-look.js` | procedural Skin-look vertex colours for GNM Body and GNM Head |
+| `src/gnm-params.js` | official GNM Head/Body parameter labels, groups and ranges used by the Settings drawer |
 | `src/config.js`, `src/pose.js`, `src/head-body-driver.js` | semantic expression projection, head-pose smoothing and head→body gesture helpers adapted from local `gnm_v4` |
 | `serve.mjs` | zero-dependency localhost static server (default port 8130) |
 | `start.bat` | Windows one-click server + browser launcher |
@@ -195,7 +213,7 @@ Manual real-photo QA (not part of `npm test`, since the photos are not vendored)
 | `assets/vendor/three.min.js` | Three.js r134 (MIT; licence alongside) |
 | `assets/mediapipe/` | MediaPipe Tasks Vision 0.10.18 bundle/WASM + local `face_landmarker.task`, `pose_landmarker_lite.task`, `hand_landmarker.task` (Apache-2.0) |
 
-Source notes are in `assets/models/body/README.md`, `assets/models/head/README.md` and [NOTICE.md](NOTICE.md). Mocap/expression helpers were adapted from the local `gnm_v4` project; the Skin palette adapts the local `3DGEN_RGNM` GNM Head paint. Nothing in this folder loads network scripts at runtime.
+Source notes are in `assets/models/body/README.md`, `assets/models/head/README.md` and [NOTICE.md](NOTICE.md). Mocap/expression helpers were adapted from the local `gnm_v4` project; the Skin palette adapts the local `3DGEN_RGNM` GNM Head paint. Settings labels/ranges mirror the official GNM Body/Head browser widgets. Nothing in this folder loads network scripts at runtime.
 
 ## Quick debug surface
 
@@ -204,6 +222,10 @@ __gnmEssence.setShot("3");          // shared camera angle 0–9
 __gnmEssence.setLayout("body");     // both | face | body (F cycles)
 __gnmEssence.cycleLayout();
 __gnmEssence.setLook("skin");       // blue | skin (T)
+__gnmEssence.setSettingsOpen(true); // Settings button (S); false closes
+__gnmEssence.debug.parameters();     // { head: {identity, expression}, body: {...} }
+__gnmEssence.debug.setParameter("head", "identity", 0, 1.5); // actor, kind, index, value
+__gnmEssence.debug.resetParameters();// all GNM identity/expression values → 0
 __gnmEssence.setClean(true);
 __gnmEssence.startCamera();
 __gnmEssence.debug.stats();         // shot/layout/look, views, counts, bodyTracked, FPS

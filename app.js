@@ -4,6 +4,7 @@ import { gnmExpression } from "./src/config.js";
 import { applyBodyPose, idleValues } from "./src/bodyMotion.js";
 import { BodyTracker, retargetBody } from "./src/body-tracker.js";
 import { LOOK, paintHeadSkin, paintBodySkin } from "./src/gnm-look.js";
+import { PARAM_COUNTS, PARAM_GROUPS, parameterDefinition } from "./src/gnm-params.js";
 
 const $ = (selector) => document.querySelector(selector);
 const params = new URLSearchParams(location.search);
@@ -68,6 +69,12 @@ const state = {
   lastVideoTime: -1,
   fps: 0,
   lastDetectAt: 0,
+  settingsOpen: false,
+  settingsTab: "head",
+  headIdentity: new Float32Array(PARAM_COUNTS.head.identity),
+  bodyIdentity: new Float32Array(PARAM_COUNTS.body.identity),
+  headExpressionBias: new Float32Array(PARAM_COUNTS.head.expression),
+  bodyExpressionBias: new Float32Array(PARAM_COUNTS.body.expression),
 };
 
 if (state.clean) document.body.classList.add("clean");
@@ -167,6 +174,7 @@ function cycleBackground() {
 
 function setClean(on) {
   state.clean = !!on;
+  if (state.clean && state.settingsOpen) setSettingsOpen(false);
   document.body.classList.toggle("clean", state.clean);
   const url = new URL(location.href);
   if (state.clean) url.searchParams.set("clean", "1"); else url.searchParams.delete("clean");
@@ -224,6 +232,144 @@ function setLook(look, updateUrl = true) {
 }
 
 function toggleLook() { setLook(state.look === "skin" ? "blue" : "skin"); }
+
+/** Write one official GNM parameter and update its slider/value readout. */
+function setParameter(actor, kind, index, value) {
+  const def = parameterDefinition(actor, kind, index);
+  if (!def) return null;
+  const numeric = Math.max(def.min, Math.min(def.max, Number(value)));
+  if (!Number.isFinite(numeric)) return null;
+  const i = Number(index);
+  if (kind === "identity") {
+    (actor === "head" ? state.headIdentity : state.bodyIdentity)[i] = numeric;
+  } else {
+    (actor === "head" ? state.headExpressionBias : state.bodyExpressionBias)[i] = numeric;
+  }
+  const input = document.querySelector(
+    `#settings-scroll input[data-actor="${actor}"][data-kind="${kind}"][data-index="${i}"]`,
+  );
+  if (input) {
+    const shown = numeric.toFixed(2);
+    input.value = String(numeric);
+    const out = input.closest(".param-row")?.querySelector(".param-value");
+    if (out) out.textContent = shown;
+    input.setAttribute("aria-valuetext", shown);
+  }
+  nextSolveAt = 0;
+  return numeric;
+}
+
+function parameterValues(actor) {
+  const identity = actor === "head" ? state.headIdentity : state.bodyIdentity;
+  const expression = actor === "head" ? state.headExpressionBias : state.bodyExpressionBias;
+  return { identity: Array.from(identity), expression: Array.from(expression) };
+}
+
+function resetParameters(actor = null) {
+  if (!actor || actor === "head") {
+    state.headIdentity.fill(0);
+    state.headExpressionBias.fill(0);
+  }
+  if (!actor || actor === "body") {
+    state.bodyIdentity.fill(0);
+    state.bodyExpressionBias.fill(0);
+  }
+  for (const input of document.querySelectorAll("#settings-scroll input[data-actor]")) {
+    if (actor && input.dataset.actor !== actor) continue;
+    input.value = "0";
+    input.setAttribute("aria-valuetext", "0.00");
+    const out = input.closest(".param-row")?.querySelector(".param-value");
+    if (out) out.textContent = "0.00";
+  }
+  nextSolveAt = 0;
+}
+
+function setSettingsTab(actor, scrollToTop = true) {
+  if (actor !== "head" && actor !== "body") return;
+  state.settingsTab = actor;
+  for (const button of document.querySelectorAll("[data-settings-tab]")) {
+    button.setAttribute("aria-selected", button.dataset.settingsTab === actor ? "true" : "false");
+  }
+  for (const pane of document.querySelectorAll("[data-actor-pane]")) {
+    pane.hidden = pane.dataset.actorPane !== actor;
+  }
+  if (scrollToTop) {
+    const scroller = $("#settings-scroll");
+    if (scroller) scroller.scrollTop = 0;
+  }
+}
+
+function setSettingsOpen(open) {
+  state.settingsOpen = !!open;
+  if (state.settingsOpen && state.clean) setClean(false);
+  const panel = $("#settings-panel");
+  const button = $("#settings-btn");
+  if (!panel || !button) return;
+  panel.classList.toggle("open", state.settingsOpen);
+  panel.setAttribute("aria-hidden", state.settingsOpen ? "false" : "true");
+  button.setAttribute("aria-expanded", state.settingsOpen ? "true" : "false");
+  document.body.classList.toggle("settings-open", state.settingsOpen);
+  if (state.settingsOpen) setSettingsTab(state.settingsTab, false);
+  else if (panel.contains(document.activeElement)) button.focus();
+  resizeRenderer();
+}
+
+function buildSettings() {
+  const scroller = $("#settings-scroll");
+  if (!scroller) return;
+  scroller.textContent = "";
+  for (const [actor, groups] of Object.entries(PARAM_GROUPS)) {
+    const pane = document.createElement("section");
+    pane.className = "settings-pane";
+    pane.id = `settings-${actor}`;
+    pane.dataset.actorPane = actor;
+    pane.setAttribute("role", "tabpanel");
+    pane.setAttribute("aria-label", `${actor === "head" ? "GNM Head" : "GNM Body"} parameters`);
+    for (const group of groups) {
+      const details = document.createElement("details");
+      details.className = "param-group";
+      details.open = group.kind === "identity";
+      if (group.tip) details.title = group.tip;
+      const summary = document.createElement("summary");
+      const title = document.createElement("span");
+      title.textContent = group.title;
+      const count = document.createElement("span");
+      count.className = "param-count";
+      count.textContent = String(group.items.length);
+      summary.append(title, count);
+      details.appendChild(summary);
+      const list = document.createElement("div");
+      list.className = "param-list";
+      for (const item of group.items) {
+        const row = document.createElement("label");
+        row.className = "param-row";
+        const name = document.createElement("span");
+        name.className = "param-name";
+        name.textContent = item.label;
+        const input = document.createElement("input");
+        input.type = "range";
+        input.min = String(item.min);
+        input.max = String(item.max);
+        input.step = String(item.step);
+        input.value = "0";
+        input.dataset.actor = actor;
+        input.dataset.kind = group.kind;
+        input.dataset.index = String(item.index);
+        input.setAttribute("aria-label", `${actor === "head" ? "GNM Head" : "GNM Body"} ${group.kind} ${item.label}`);
+        input.setAttribute("aria-valuetext", "0.00");
+        const value = document.createElement("output");
+        value.className = "param-value";
+        value.textContent = "0.00";
+        row.append(name, input, value);
+        list.appendChild(row);
+      }
+      details.appendChild(list);
+      pane.appendChild(details);
+    }
+    scroller.appendChild(pane);
+  }
+  setSettingsTab(state.settingsTab, false);
+}
 
 function setCameraUi() {
   document.body.classList.toggle("camera-on", state.cameraOn);
@@ -336,7 +482,7 @@ function viewsFor(layout, width, height) {
   const gap = Math.max(2, Math.round(Math.min(width, height) * 0.004));
   if (layout === "body") return [{ name: "body", x: 0, y: 0, w: width, h: height }];
   if (layout === "face") return [{ name: "face", x: 0, y: 0, w: width, h: height }];
-  if (width / height >= 1.15) {
+  if (width / height >= 0.9) {
     const bw = Math.floor((width - gap) * 0.60);
     return [
       { name: "body", x: 0, y: 0, w: bw, h: height },
@@ -446,7 +592,7 @@ async function ensureBodyModel() {
   scenes.body.add(mesh);
   models.body = {
     solver, mesh, geometry, positions, normals, colors,
-    identity: new Float32Array(solver.numIdentity),
+    identity: state.bodyIdentity,
     expression: new Float32Array(solver.numExpression),
     rotations: new Float32Array(solver.numControlJoints * 3),
     translation: new Float32Array(3),
@@ -498,7 +644,8 @@ async function ensureFaceModel() {
   models.face = {
     api, unpacked, solver, mesh, geometry, positions, normals, colors, remap, parts,
     uvCount, vertexCount: solver.numVertices,
-    identity: new Float32Array(solver.numIdentity),
+    identity: state.headIdentity,
+    expression: new Float32Array(solver.numExpression),
     rotations: new Float32Array(solver.numJoints * 3),
     translation: new Float32Array(3),
     triangles: Math.floor(indices.length / 3),
@@ -511,7 +658,8 @@ function setBodyExpression(phi) {
   if (!model) return;
   for (let i = 0; i < HEAD_FROM_BODY.length; i++) {
     const gain = i < 8 ? 0.68 : i < 13 ? 0.50 : 0.58;
-    model.expression[i] = Math.max(-2, Math.min(2, (phi[HEAD_FROM_BODY[i]] || 0) * gain));
+    const mocapValue = Math.max(-2, Math.min(2, (phi[HEAD_FROM_BODY[i]] || 0) * gain));
+    model.expression[i] = Math.max(-3, Math.min(3, mocapValue + (state.bodyExpressionBias[i] || 0)));
   }
 }
 
@@ -549,7 +697,14 @@ function solveFace() {
   api.eulerYXZToAxisAngle(pitch * d * 0.35, yaw * d * 0.35, roll * d * 0.25, model.rotations, 0);
   api.eulerYXZToAxisAngle(pitch * d, yaw * d, roll * d, model.rotations, 3);
   model.rotations.fill(0, 6);
-  const vertices = model.solver.evaluate(model.identity, state.faceEma, model.rotations, model.translation);
+  const expression = model.expression;
+  for (let i = 0; i < expression.length; i++) {
+    const min = i === 15 ? -0.5 : -3;
+    const max = i === 15 ? 1.5 : 3;
+    const value = (state.faceEma[i] || 0) + (state.headExpressionBias[i] || 0);
+    expression[i] = Math.max(min, Math.min(max, value));
+  }
+  const vertices = model.solver.evaluate(model.identity, expression, model.rotations, model.translation);
   const solvedNormals = model.solver.computeVertexNormals();
   const pos = model.positions.array, nor = model.normals.array;
   pos.set(vertices.subarray(0, Math.min(vertices.length, pos.length)));
@@ -795,10 +950,33 @@ function bindUi() {
   $("#clean-start-btn")?.addEventListener("click", startCamera);
   $("#fullscreen-btn")?.addEventListener("click", toggleFullscreen);
   $("#hide-ui-btn")?.addEventListener("click", () => setClean(true));
+  $("#settings-btn")?.addEventListener("click", () => setSettingsOpen(!state.settingsOpen));
+  $("#settings-close")?.addEventListener("click", () => setSettingsOpen(false));
+  $("#settings-reset")?.addEventListener("click", () => resetParameters());
+  for (const button of document.querySelectorAll("[data-settings-tab]")) {
+    button.addEventListener("click", () => setSettingsTab(button.dataset.settingsTab));
+  }
+  $("#settings-scroll")?.addEventListener("input", (event) => {
+    const input = event.target.closest?.("input[data-actor]");
+    if (!input) return;
+    setParameter(input.dataset.actor, input.dataset.kind, input.dataset.index, input.value);
+  });
+  $("#settings-scroll")?.addEventListener("dblclick", (event) => {
+    const input = event.target.closest?.("input[data-actor]");
+    if (input) setParameter(input.dataset.actor, input.dataset.kind, input.dataset.index, 0);
+  });
   window.addEventListener("resize", resizeRenderer);
   window.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const key = event.key.toLowerCase();
+    if (key === "escape" && state.settingsOpen) {
+      event.preventDefault();
+      setSettingsOpen(false);
+      return;
+    }
+    if (event.target instanceof Element
+      && event.target.closest("input, select, textarea, [contenteditable='true']")) return;
+    if (key === "s") { event.preventDefault(); setSettingsOpen(!state.settingsOpen); return; }
     if (/^[0-9]$/.test(key)) setShot(key);
     else if (key === "t") toggleLook();
     else if (key === "f") cycleLayout();
@@ -860,6 +1038,8 @@ function debugStats() {
     shotLabel: SHOTS[state.shot].label,
     look: state.look,
     clean: state.clean,
+    settingsOpen: state.settingsOpen,
+    settingsTab: state.settingsTab,
     cameraOn: state.cameraOn,
     trackerReady: state.trackerReady,
     bodyTrackerReady: state.bodyTrackerReady,
@@ -914,6 +1094,7 @@ const api = {
   get hasFace() { return state.hasFace; },
   get clean() { return state.clean; },
   get fps() { return state.fps; },
+  get settingsOpen() { return state.settingsOpen; },
   get error() { return state.fatal || state.cameraError || state.trackerError || state.bodyTrackerError; },
   setMode,
   setShot,
@@ -923,7 +1104,12 @@ const api = {
   setClean,
   startCamera,
   stopCamera,
+  setSettingsOpen,
+  resetParameters,
   debug: {
+    parameters() { return { head: parameterValues("head"), body: parameterValues("body") }; },
+    setParameter(actor, kind, index, value) { return setParameter(actor, kind, index, value); },
+    resetParameters(actor = null) { resetParameters(actor); return true; },
     applyMocap(bs = {}, deg = [0, 0, 0], seconds = 5, snap = true) {
       const cleanDeg = [Number(deg[0]) || 0, Number(deg[1]) || 0, Number(deg[2]) || 0];
       state.debugOverride = { bs: { ...bs }, deg: cleanDeg, until: performance.now() + seconds * 1000 };
@@ -969,6 +1155,7 @@ window.__gnmEssence = api;
 async function boot() {
   setupRenderer();
   bindUi();
+  buildSettings();
   setBackground(params.get("bg") || "#000000");
   setShot(state.shot, false);
   setLayout(state.layout, false);

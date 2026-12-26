@@ -146,6 +146,117 @@ try {
   assert.ok(armValues.l_elbow > 50, "screen-right bent pose maps to the GNM left elbow");
   assert.ok(!("r_arm_lift" in armValues), "an occluded opposite arm is not driven by the visible arm");
 
+  // 1b. GNM parameter drawer: official identity PC vectors + expression offsets.
+  await client.evaluate("document.getElementById('settings-btn').click(); true");
+  await client.waitFor("__gnmEssence.settingsOpen === true", 3000);
+  await sleep(500);
+  s = await stats();
+  assert.equal(s.settingsOpen, true);
+  assert.equal(s.settingsTab, "head");
+  assert.equal(await client.evaluate("document.getElementById('settings-btn').getAttribute('aria-expanded')"), "true");
+  assert.equal(await client.evaluate("document.getElementById('settings-panel').classList.contains('open')"), true);
+  assert.equal(await client.evaluate("document.getElementById('hud').getBoundingClientRect().width === window.innerWidth"), true, "header stays full width");
+  assert.equal(await client.evaluate("document.getElementById('stage').getBoundingClientRect().width < window.innerWidth"), true, "canvas yields room to the drawer");
+  assert.equal(s.views.length, 2);
+  assert.equal(s.views[1].y, 0, "Both stays side-by-side with the drawer open on desktop");
+  const settingsOverview = JSON.parse(await client.evaluate(`JSON.stringify((()=>{
+    const all = [...document.querySelectorAll('#settings-scroll input')];
+    const count = (actor, kind) => all.filter((input) => input.dataset.actor === actor && input.dataset.kind === kind).length;
+    return {
+      all: all.length,
+      counts: {
+        head: { identity: count('head', 'identity'), expression: count('head', 'expression') },
+        body: { identity: count('body', 'identity'), expression: count('body', 'expression') },
+      },
+      visible: [...document.querySelectorAll('[data-actor-pane]')].filter((pane) => !pane.hidden).map((pane) => pane.dataset.actorPane),
+      headGroups: [...document.querySelectorAll('#settings-head details')].map((group) => group.querySelector('summary').textContent),
+      bodyGroups: [...document.querySelectorAll('#settings-body details')].map((group) => group.querySelector('summary').textContent),
+    };
+  })())`));
+  console.log("Settings drawer:", JSON.stringify(settingsOverview));
+  assert.equal(settingsOverview.all, 89);
+  assert.deepEqual(settingsOverview.counts, {
+    head: { identity: 10, expression: 21 }, body: { identity: 42, expression: 16 },
+  });
+  assert.deepEqual(settingsOverview.visible, ["head"]);
+  assert.equal(settingsOverview.headGroups.length, 8);
+  assert.equal(settingsOverview.bodyGroups.length, 6);
+  await shot("gnm-settings-head.png");
+  await client.evaluate("document.querySelector('[data-settings-tab=\"body\"]').click(); true");
+  await sleep(300);
+  s = await stats();
+  assert.equal(s.settingsTab, "body");
+  assert.deepEqual(JSON.parse(await client.evaluate("JSON.stringify([...document.querySelectorAll('[data-actor-pane]')].filter((pane) => !pane.hidden).map((pane) => pane.dataset.actorPane))")), ["body"]);
+  await shot("gnm-settings-body.png");
+
+  const setSlider = async (actor, kind, index, value) => JSON.parse(await client.evaluate(`(()=>{
+    const input = document.querySelector('#settings-scroll input[data-actor="${actor}"][data-kind="${kind}"][data-index="${index}"]');
+    if (!input) return JSON.stringify({ missing: true });
+    input.value = ${JSON.stringify(String(value))};
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    const row = input.closest('.param-row');
+    return JSON.stringify({ value: input.value, shown: row.querySelector('.param-value').textContent, label: row.querySelector('.param-name').textContent });
+  })()`));
+  const parameterState = async () => JSON.parse(await client.evaluate("JSON.stringify(__gnmEssence.debug.parameters())"));
+  const settingsMotion = async () => JSON.parse(await client.evaluate("JSON.stringify(__gnmEssence.debug.motion())"));
+
+  // Head identity: real GNM Head identity vector writes deform the standalone Head.
+  await client.evaluate("document.querySelector('[data-settings-tab=\"head\"]').click(); document.querySelector('[data-settings-tab=\"head\"]').blur(); __gnmEssence.debug.snapshot(); true");
+  let slider = await setSlider("head", "identity", 0, 2);
+  assert.deepEqual(slider, { value: "2", shown: "2.00", label: "Head PC 1" });
+  await sleep(500);
+  let settingsMoved = await settingsMotion();
+  console.log("Settings Head identity:", JSON.stringify(settingsMoved));
+  assert.ok(settingsMoved.face.max > 0.005 && settingsMoved.face.changed > 1000, "Head identity PC deforms the GNM Head mesh");
+  assert.equal((await parameterState()).head.identity[0], 2);
+
+  await client.evaluate("__gnmEssence.debug.snapshot(); true");
+  slider = await setSlider("head", "expression", 10, 1.5);
+  assert.deepEqual(slider, { value: "1.5", shown: "1.50", label: "Lower face 1" });
+  await sleep(500);
+  settingsMoved = await settingsMotion();
+  console.log("Settings Head expression:", JSON.stringify(settingsMoved));
+  assert.ok(settingsMoved.face.max > 0.005 && settingsMoved.face.changed > 500, "Head expression offset deforms the GNM Head mesh");
+  assert.equal((await parameterState()).head.expression[10], 1.5);
+
+  // Body identity + expression: GNMBody uses independent vectors.
+  await client.evaluate("document.querySelector('[data-settings-tab=\"body\"]').click(); document.querySelector('[data-settings-tab=\"body\"]').blur(); __gnmEssence.debug.snapshot(); true");
+  slider = await setSlider("body", "identity", 24, 2);
+  assert.deepEqual(slider, { value: "2", shown: "2.00", label: "Face PC 1" });
+  await sleep(500);
+  settingsMoved = await settingsMotion();
+  console.log("Settings Body identity:", JSON.stringify(settingsMoved));
+  assert.ok(settingsMoved.body.max > 0.005 && settingsMoved.body.changed > 1000, "Body identity PC deforms the GNM Body mesh");
+  assert.equal(settingsMoved.face.max, 0, "Body identity does not change the separate GNM Head");
+  assert.equal((await parameterState()).body.identity[24], 2);
+
+  await client.evaluate("__gnmEssence.debug.snapshot(); true");
+  slider = await setSlider("body", "expression", 8, 1.5);
+  assert.deepEqual(slider, { value: "1.5", shown: "1.50", label: "Lower face 1" });
+  await sleep(500);
+  settingsMoved = await settingsMotion();
+  console.log("Settings Body expression:", JSON.stringify(settingsMoved));
+  assert.ok(settingsMoved.body.max > 0.005 && settingsMoved.body.changed > 1000, "Body expression offset deforms the GNM Body mesh");
+  assert.equal((await parameterState()).body.expression[8], 1.5);
+
+  // Reset all → every parameters zero again; Escape closes; S toggles.
+  await client.evaluate("document.getElementById('settings-reset').blur(); document.getElementById('settings-reset').click(); true");
+  await sleep(250);
+  const resetValues = await parameterState();
+  assert.ok(Object.values(resetValues).every((actor) => [...actor.identity, ...actor.expression].every((value) => value === 0)), "Reset zeroes all GNM identity/expression vectors");
+  assert.equal(await client.evaluate("[...document.querySelectorAll('#settings-scroll input')].every((input) => input.value === '0')"), true);
+  await client.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); true");
+  await sleep(250);
+  assert.equal((await stats()).settingsOpen, false);
+  assert.equal(await client.evaluate("document.getElementById('stage').getBoundingClientRect().width === window.innerWidth"), true);
+  await client.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'s'})); true");
+  await sleep(300);
+  assert.equal((await stats()).settingsOpen, true);
+  await client.evaluate("document.getElementById('settings-close').click(); true");
+  await sleep(250);
+  assert.equal((await stats()).settingsOpen, false);
+  console.log("Settings reset / Escape / S toggle passed");
+
   // 2. Start camera with the real button; fake camera makes MediaPipe load locally.
   await client.evaluate("document.getElementById('start-camera').click(); true");
   await client.waitFor("__gnmEssence.cameraOn === true", 120000);

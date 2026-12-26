@@ -6,6 +6,8 @@
   --line: rgba(150, 183, 255, 0.2);
   --blue-bright: #9cc4ff;
   --active: linear-gradient(180deg, rgba(70, 132, 255, 0.48), rgba(35, 79, 173, 0.32));
+  --hud-h: 44px;
+  --settings-w: 390px;
 }
 
 * { box-sizing: border-box; }
@@ -50,7 +52,7 @@ body.bg-transparent, body.bg-transparent #app { background: transparent; }
   left: 0;
   right: 0;
   width: 100%;
-  height: 44px;
+  height: var(--hud-h);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -126,7 +128,8 @@ button:hover {
 button:focus-visible { outline: 2px solid var(--blue-bright); outline-offset: 2px; }
 
 button[aria-pressed="true"],
-#layout-btn {
+#layout-btn,
+#settings-btn[aria-expanded="true"] {
   color: #f4f8ff;
   border-color: rgba(129, 176, 255, 0.5);
   background: var(--active);
@@ -200,6 +203,136 @@ button.primary {
 button.primary:hover { background: linear-gradient(180deg, #c0daff, #65a1ff); }
 
 body.camera-on #start-camera { display: none; }
+
+/* GNM parameter drawer: only present when the user opens Settings. */
+body.settings-open #stage {
+  width: calc(100% - var(--settings-w));
+  right: auto;
+}
+
+#settings-panel {
+  position: absolute;
+  z-index: 6;
+  top: var(--hud-h);
+  right: 0;
+  bottom: 0;
+  width: var(--settings-w);
+  display: none;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  background: rgba(5, 9, 18, 0.95);
+  box-shadow: -14px 0 38px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(14px);
+}
+
+#settings-panel.open { display: flex; }
+
+.settings-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.settings-tabs { display: flex; gap: 4px; }
+.settings-tabs button[aria-selected="true"] {
+  color: #f4f8ff;
+  border-color: rgba(129, 176, 255, 0.5);
+  background: var(--active);
+}
+
+.settings-actions { display: flex; align-items: center; gap: 5px; }
+#settings-close { width: 30px; padding: 0; font-size: 18px; line-height: 1; }
+
+.settings-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 12px 30px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(124, 161, 226, 0.5) transparent;
+}
+
+.settings-pane[hidden] { display: none; }
+
+.param-group { border-bottom: 1px solid rgba(150, 183, 255, 0.12); }
+.param-group summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 2px;
+  color: #b9cbe8;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.param-group summary::-webkit-details-marker { display: none; }
+.param-group summary::before { content: "▸"; color: #6385b9; font-size: 10px; }
+.param-group[open] summary::before { content: "▾"; }
+.param-group summary:hover { color: #f1f6ff; }
+.param-group summary:focus-visible { outline: 2px solid var(--blue-bright); outline-offset: 2px; }
+.param-group summary > span:first-child { flex: 1; }
+
+.param-count {
+  margin-left: auto;
+  padding-left: 12px;
+  color: #637b9d;
+  font-weight: 500;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+}
+
+.param-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 0 8px;
+}
+
+.param-row {
+  display: grid;
+  grid-template-columns: minmax(84px, 108px) minmax(0, 1fr) 38px;
+  align-items: center;
+  gap: 8px;
+  min-height: 25px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.param-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #b3c4dd;
+}
+
+.param-row input[type="range"] {
+  width: 100%;
+  height: 18px;
+  accent-color: #6caeff;
+  cursor: pointer;
+}
+
+.param-row input[type="range"]:focus-visible {
+  outline: 2px solid var(--blue-bright);
+  outline-offset: 2px;
+}
+
+.param-value {
+  color: #d6e4fa;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+body.clean #settings-panel { display: none; }
 
 #loading, #clean-start {
   position: absolute;
@@ -304,6 +437,8 @@ body.clean:not(.camera-on) #clean-start small.error { color: #ffacac; }
   .brand strong { display: none; }
   .modes select { min-width: 105px; max-width: 135px; }
   button { padding: 0 7px; }
+  #settings-panel { width: 100vw; }
+  body.settings-open #stage { width: 100%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
