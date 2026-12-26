@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Minimal raw blue GNM Body + GNM Face viewer driven by live webcam face mocap and real Pose/Hand arm tracking for OBS recording.",
+  "description": "Minimal GNM Body + GNM Face mocap viewer with 0–9 shots, raw blue or procedural Skin look, and real Pose/Hand arm tracking for OBS recording.",
   "scripts": {
     "start": "node serve.mjs",
     "test": "node scripts/browser-check.mjs"

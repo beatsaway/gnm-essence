@@ -3,52 +3,65 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>GNM Essence — raw blue mesh mocap</title>
+  <title>GNM Essence — GNM Body + Face mocap viewer</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body class="loading">
   <main id="app">
-    <canvas id="stage" aria-label="Live blue GNM body and face meshes"></canvas>
+    <canvas id="stage" aria-label="Live GNM body and face mocap meshes"></canvas>
 
     <header id="hud">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"></span>
         <div>
           <strong>GNM <em>ESSENCE</em></strong>
-          <small>BODY + FACE · RAW BLUE MOCAP PASS</small>
+          <small>BODY + FACE · MOCAP ESSENCE</small>
         </div>
       </div>
       <nav class="modes" aria-label="Mesh view">
-        <button type="button" data-mode="body" title="Body view (1)">Body</button>
-        <button type="button" data-mode="face" title="Face view (2)">Face</button>
-        <button type="button" data-mode="both" title="Body + face view (3)">Both</button>
+        <button type="button" data-shot="0" title="Body + face side by side (0)">0 Both</button>
+        <button type="button" data-shot="1" title="GNM Face mocap only (1)">1 Face</button>
+        <select id="body-shot-select" aria-label="GNM Body camera angle" title="GNM Body-only camera angles (2–9)">
+          <option value="" disabled>2–9 Body angle</option>
+          <option value="2">2 · Front</option>
+          <option value="3">3 · Left ¾</option>
+          <option value="4">4 · Right ¾</option>
+          <option value="5">5 · Left profile</option>
+          <option value="6">6 · Right profile</option>
+          <option value="7">7 · High ¾</option>
+          <option value="8">8 · Low ¾</option>
+          <option value="9">9 · Back ¾</option>
+        </select>
       </nav>
       <div class="actions">
         <span id="status" role="status">Loading meshes…</span>
         <button type="button" id="start-camera" class="primary">Start camera</button>
+        <button type="button" id="look-btn" aria-pressed="false" title="Toggle blue mesh / skin-look colours (T)">Skin look</button>
         <button type="button" id="fullscreen-btn" title="Fullscreen (F)">Fullscreen</button>
         <button type="button" id="hide-ui-btn" title="Hide interface (H)">Hide UI</button>
       </div>
     </header>
 
     <footer id="hint">
-      <span><b>1</b> Body</span><span><b>2</b> Face</span><span><b>3</b> Both</span>
+      <span><b>0</b> Both</span><span><b>1</b> Face</span><span><b>2–9</b> Body angles</span>
+      <span><b>T</b> blue / skin</span>
       <span><b>H</b> hide UI</span><span><b>F</b> fullscreen</span><span><b>B</b> background</span>
+      <span class="view-name" id="view-label">0 · Both</span>
       <span class="fps" id="fps"></span>
     </footer>
 
     <section id="loading" aria-live="polite">
       <div class="loading-card">
         <div class="loading-kicker">GNM ESSENCE</div>
-        <div class="loading-title" id="loading-title">Loading the blue meshes…</div>
+        <div class="loading-title" id="loading-title">Loading the GNM meshes…</div>
         <div class="loading-detail" id="loading-detail">Official GNM Body + GNM Head · local assets</div>
       </div>
     </section>
 
     <section id="clean-start" aria-live="polite">
       <button type="button" id="clean-start-btn">Start camera</button>
-      <small id="clean-start-note">Allow webcam access to start face mocap</small>
+      <small id="clean-start-note">Allow webcam access to start mocap</small>
     </section>
 
     <video id="cam-video" playsinline muted aria-hidden="true"></video>

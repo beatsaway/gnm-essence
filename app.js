@@ -3,17 +3,35 @@ import { HeadBodyDriver } from "./src/head-body-driver.js";
 import { gnmExpression } from "./src/config.js";
 import { applyBodyPose, idleValues } from "./src/bodyMotion.js";
 import { BodyTracker, retargetBody } from "./src/body-tracker.js";
+import { LOOK, paintHeadSkin, paintBodySkin } from "./src/gnm-look.js";
 
 const $ = (selector) => document.querySelector(selector);
 const params = new URLSearchParams(location.search);
-const MODES = new Set(["body", "face", "both"]);
 const DEMEANOR = { expressiveness: 0.55, liveliness: 0.4 };
 const HEAD_FROM_BODY = [0, 1, 2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 20];
 const BG_CYCLE = ["#000000", "#00b140", "transparent", "#081426"];
 const BLUE_DISPLAY = "#1c67ff";
+const SHOTS = {
+  "0": { kind: "both", label: "Both · body + face" },
+  "1": { kind: "face", label: "Face mocap only" },
+  "2": { kind: "body", label: "Front", yaw: 0, elevation: 0 },
+  "3": { kind: "body", label: "Left ¾", yaw: -30, elevation: 0 },
+  "4": { kind: "body", label: "Right ¾", yaw: 30, elevation: 0 },
+  "5": { kind: "body", label: "Left profile", yaw: -80, elevation: 0 },
+  "6": { kind: "body", label: "Right profile", yaw: 80, elevation: 0 },
+  "7": { kind: "body", label: "High ¾", yaw: -28, elevation: 22 },
+  "8": { kind: "body", label: "Low ¾", yaw: 28, elevation: -14 },
+  "9": { kind: "body", label: "Back ¾", yaw: 150, elevation: 8 },
+};
+const LEGACY_VIEWS = { both: "0", face: "1", body: "2" };
+function shotFromValue(value) {
+  if (value !== null && value !== undefined && /^[0-9]$/.test(value) && SHOTS[value]) return value;
+  return LEGACY_VIEWS[value] || "0";
+}
 
 const state = {
-  mode: MODES.has(params.get("view")) ? params.get("view") : "both",
+  shot: shotFromValue(params.get("view")),
+  look: params.get("look") === "skin" || params.get("skin") === "1" ? "skin" : "blue",
   clean: params.get("clean") === "1",
   autostart: params.get("autostart") === "1",
   mirror: params.get("mirror") !== "0",
@@ -55,6 +73,7 @@ const faceCamera = new THREE.PerspectiveCamera(30, 1, 0.01, 20);
 const targetExpression = new Float32Array(21);
 let renderer = null;
 let blueMaterial = null;
+let skinMaterial = null;
 let trackerLandmarker = null;
 let trackerPromise = null;
 let trackerRuntimePromise = null;
@@ -144,18 +163,49 @@ function setClean(on) {
   history.replaceState(null, "", url.href);
 }
 
-function setMode(mode, updateUrl = true) {
-  if (!MODES.has(mode)) return;
-  state.mode = mode;
-  for (const button of document.querySelectorAll(".modes button")) {
-    button.setAttribute("aria-pressed", button.dataset.mode === mode ? "true" : "false");
+function setShot(shot, updateUrl = true) {
+  if (!SHOTS[shot]) return;
+  state.shot = shot;
+  const shotInfo = SHOTS[shot];
+  for (const button of document.querySelectorAll("[data-shot]")) {
+    button.setAttribute("aria-pressed", button.dataset.shot === shot ? "true" : "false");
   }
+  const select = $("#body-shot-select");
+  if (select) {
+    select.value = shotInfo.kind === "body" ? shot : "";
+    select.classList.toggle("active", shotInfo.kind === "body");
+  }
+  const label = $("#view-label");
+  if (label) label.textContent = `${shot} · ${shotInfo.label}`;
   if (updateUrl) {
     const url = new URL(location.href);
-    url.searchParams.set("view", mode);
+    url.searchParams.set("view", shot);
     history.replaceState(null, "", url.href);
   }
 }
+
+/** Legacy string helper: body→shot 2, face→shot 1, both→shot 0. */
+function setMode(mode, updateUrl = true) {
+  setShot(LEGACY_VIEWS[mode] || (SHOTS[mode] ? mode : "0"), updateUrl);
+}
+
+function setLook(look, updateUrl = true) {
+  state.look = look === "skin" ? "skin" : "blue";
+  const button = $("#look-btn");
+  if (button) {
+    button.setAttribute("aria-pressed", state.look === "skin" ? "true" : "false");
+    button.textContent = state.look === "skin" ? "Blue look" : "Skin look";
+  }
+  if (updateUrl) {
+    const url = new URL(location.href);
+    if (state.look === "skin") url.searchParams.set("look", "skin");
+    else url.searchParams.delete("look");
+    history.replaceState(null, "", url.href);
+  }
+  applyLook();
+}
+
+function toggleLook() { setLook(state.look === "skin" ? "blue" : "skin"); }
 
 function setCameraUi() {
   document.body.classList.toggle("camera-on", state.cameraOn);
@@ -199,6 +249,14 @@ function setupRenderer() {
     side: THREE.DoubleSide,
   });
   blueMaterial.name = "gnm-blue-mesh";
+  skinMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.63,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  skinMaterial.name = "gnm-skin-look";
   for (const scene of Object.values(scenes)) {
     // A blue-white key, a cool fill and a rim make the raw form legible.
     const hemi = new THREE.HemisphereLight(0xc9e0ff, 0x030611, 0.74);
@@ -209,6 +267,40 @@ function setupRenderer() {
     const rim = new THREE.DirectionalLight(0x3c78ff, 1.05);
     rim.position.set(1.4, 2.1, -3.2);
     scene.add(hemi, key, fill, rim);
+    scene.userData.lights = { hemi, key, fill, rim };
+  }
+}
+
+function applyLook() {
+  const skin = state.look === "skin";
+  for (const model of Object.values(models)) {
+    if (model) model.mesh.material = skin ? skinMaterial : blueMaterial;
+  }
+  for (const scene of Object.values(scenes)) {
+    const lights = scene.userData.lights;
+    if (!lights) continue;
+    if (skin) {
+      // Neutral-warm studio light so skin/lip/eye colours read correctly.
+      lights.hemi.color.setHex(0xfff0e3);
+      lights.hemi.groundColor.setHex(0x1a100d);
+      lights.hemi.intensity = 1.0;
+      lights.key.color.setHex(0xfff4e8);
+      lights.key.intensity = 1.75;
+      lights.fill.color.setHex(0xd4ddff);
+      lights.fill.intensity = 0.5;
+      lights.rim.color.setHex(0xd9d1ff);
+      lights.rim.intensity = 0.75;
+    } else {
+      lights.hemi.color.setHex(0xc9e0ff);
+      lights.hemi.groundColor.setHex(0x030611);
+      lights.hemi.intensity = 0.74;
+      lights.key.color.setHex(0xf2f7ff);
+      lights.key.intensity = 1.8;
+      lights.fill.color.setHex(0x77a8ff);
+      lights.fill.intensity = 0.8;
+      lights.rim.color.setHex(0x3c78ff);
+      lights.rim.intensity = 1.05;
+    }
   }
 }
 
@@ -222,10 +314,11 @@ function resizeRenderer() {
   }
 }
 
-function viewsFor(mode, width, height) {
+function viewsFor(shot, width, height) {
+  const kind = SHOTS[shot]?.kind || "both";
   const gap = Math.max(2, Math.round(Math.min(width, height) * 0.004));
-  if (mode === "body") return [{ name: "body", x: 0, y: 0, w: width, h: height }];
-  if (mode === "face") return [{ name: "face", x: 0, y: 0, w: width, h: height }];
+  if (kind === "body") return [{ name: "body", x: 0, y: 0, w: width, h: height }];
+  if (kind === "face") return [{ name: "face", x: 0, y: 0, w: width, h: height }];
   if (width / height >= 1.15) {
     const bw = Math.floor((width - gap) * 0.60);
     return [
@@ -242,18 +335,25 @@ function viewsFor(mode, width, height) {
 
 function currentViews() {
   const width = Math.max(1, canvas.clientWidth), height = Math.max(1, canvas.clientHeight);
-  const key = `${state.mode}:${width}:${height}`;
-  if (viewportCache.key !== key) viewportCache = { key, views: viewsFor(state.mode, width, height) };
+  const key = `${state.shot}:${width}:${height}`;
+  if (viewportCache.key !== key) viewportCache = { key, views: viewsFor(state.shot, width, height) };
   return viewportCache.views;
 }
 
-function fitCamera(camera, fit, aspect) {
+function fitCamera(camera, fit, aspect, orbit = null) {
   const vfov = camera.fov * Math.PI / 180;
   const tanHalf = Math.tan(vfov / 2);
   const halfW = fit.halfW, halfH = fit.halfH;
   const distance = Math.max(halfH / tanHalf, halfW / (tanHalf * Math.max(aspect, 0.01))) * 1.12;
+  const yaw = (orbit?.yaw || 0) * Math.PI / 180;
+  const elevation = (orbit?.elevation || 0) * Math.PI / 180;
+  const horizontal = distance * Math.cos(elevation);
   camera.aspect = aspect;
-  camera.position.set(fit.center.x, fit.center.y, fit.center.z + distance);
+  camera.position.set(
+    fit.center.x + Math.sin(yaw) * horizontal,
+    fit.center.y + Math.sin(elevation) * distance,
+    fit.center.z + Math.cos(yaw) * horizontal,
+  );
   camera.near = Math.max(0.005, distance * 0.012);
   camera.far = distance * 12;
   camera.updateProjectionMatrix();
@@ -271,10 +371,11 @@ function renderFrame() {
     renderer.setViewport(view.x, view.y, view.w, view.h);
     renderer.setScissor(view.x, view.y, view.w, view.h);
     if (view.name === "body" && models.body) {
-      fitCamera(bodyCamera, FITS.body, view.w / view.h);
+      const orbit = SHOTS[state.shot].kind === "body" ? SHOTS[state.shot] : SHOTS["2"];
+      fitCamera(bodyCamera, FITS.body, view.w / view.h, orbit);
       renderer.render(scenes.body, bodyCamera);
     } else if (view.name === "face" && models.face) {
-      fitCamera(faceCamera, FITS.face, view.w / view.h);
+      fitCamera(faceCamera, FITS.face, view.w / view.h, null);
       renderer.render(scenes.face, faceCamera);
     }
   }
@@ -311,11 +412,14 @@ async function ensureBodyModel() {
   const solver = new Solver(raw);
   const positions = new THREE.BufferAttribute(new Float32Array(solver.numVertices * 3), 3);
   const normals = new THREE.BufferAttribute(new Float32Array(solver.numVertices * 3), 3);
+  const colors = new THREE.BufferAttribute(new Float32Array(solver.numVertices * 3), 3);
   positions.setUsage(THREE.DynamicDrawUsage);
   normals.setUsage(THREE.DynamicDrawUsage);
+  paintBodySkin(raw, solver, colors.array);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", positions);
   geometry.setAttribute("normal", normals);
+  geometry.setAttribute("color", colors);
   geometry.setIndex(new THREE.BufferAttribute(solver.visibleTriangles, 1));
   geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(-0.001, 0.854, 0.023), 1.05);
   const mesh = new THREE.Mesh(geometry, blueMaterial);
@@ -323,7 +427,7 @@ async function ensureBodyModel() {
   mesh.frustumCulled = false;
   scenes.body.add(mesh);
   models.body = {
-    solver, mesh, geometry, positions, normals,
+    solver, mesh, geometry, positions, normals, colors,
     identity: new Float32Array(solver.numIdentity),
     expression: new Float32Array(solver.numExpression),
     rotations: new Float32Array(solver.numControlJoints * 3),
@@ -359,11 +463,14 @@ async function ensureFaceModel() {
   }
   const positions = new THREE.BufferAttribute(new Float32Array(uvCount * 3), 3);
   const normals = new THREE.BufferAttribute(new Float32Array(uvCount * 3), 3);
+  const colors = new THREE.BufferAttribute(new Float32Array(uvCount * 3), 3);
   positions.setUsage(THREE.DynamicDrawUsage);
   normals.setUsage(THREE.DynamicDrawUsage);
+  paintHeadSkin(unpacked, colors.array);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", positions);
   geometry.setAttribute("normal", normals);
+  geometry.setAttribute("color", colors);
   geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(indices), 1));
   geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.236, 0.027), 0.27);
   const mesh = new THREE.Mesh(geometry, blueMaterial);
@@ -371,7 +478,7 @@ async function ensureFaceModel() {
   mesh.frustumCulled = false;
   scenes.face.add(mesh);
   models.face = {
-    api, unpacked, solver, mesh, geometry, positions, normals, remap, parts,
+    api, unpacked, solver, mesh, geometry, positions, normals, colors, remap, parts,
     uvCount, vertexCount: solver.numVertices,
     identity: new Float32Array(solver.numIdentity),
     rotations: new Float32Array(solver.numJoints * 3),
@@ -663,9 +770,11 @@ async function toggleFullscreen() {
 }
 
 function bindUi() {
-  for (const button of document.querySelectorAll(".modes button")) {
-    button.addEventListener("click", () => setMode(button.dataset.mode));
+  for (const button of document.querySelectorAll("[data-shot]")) {
+    button.addEventListener("click", () => setShot(button.dataset.shot));
   }
+  $("#body-shot-select")?.addEventListener("change", (event) => setShot(event.currentTarget.value));
+  $("#look-btn")?.addEventListener("click", toggleLook);
   $("#start-camera")?.addEventListener("click", startCamera);
   $("#clean-start-btn")?.addEventListener("click", startCamera);
   $("#fullscreen-btn")?.addEventListener("click", toggleFullscreen);
@@ -674,9 +783,8 @@ function bindUi() {
   window.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const key = event.key.toLowerCase();
-    if (key === "1") setMode("body");
-    else if (key === "2") setMode("face");
-    else if (key === "3") setMode("both");
+    if (/^[0-9]$/.test(key)) setShot(key);
+    else if (key === "t") toggleLook();
     else if (key === "h") setClean(!state.clean);
     else if (key === "f") toggleFullscreen();
     else if (key === "b") cycleBackground();
@@ -731,7 +839,10 @@ function debugMotion() {
 function debugStats() {
   return {
     ready: state.modelsReady,
-    mode: state.mode,
+    shot: state.shot,
+    mode: SHOTS[state.shot].kind,
+    shotLabel: SHOTS[state.shot].label,
+    look: state.look,
     clean: state.clean,
     cameraOn: state.cameraOn,
     trackerReady: state.trackerReady,
@@ -752,6 +863,9 @@ function debugStats() {
       materialColor: BLUE_DISPLAY,
       materialHasTexture: !!blueMaterial.map,
       materialType: blueMaterial.type,
+      materialName: models.body.mesh.material.name,
+      materialVertexColors: !!models.body.mesh.material.vertexColors,
+      hasColourAttribute: !!models.body.colors,
     } : null,
     face: models.face ? {
       vertices: models.face.vertexCount,
@@ -759,15 +873,23 @@ function debugStats() {
       triangles: models.face.triangles,
       parts: models.face.parts,
       meshes: scenes.face.children.filter((child) => child.isMesh).length,
+      materialName: models.face.mesh.material.name,
+      materialVertexColors: !!models.face.mesh.material.vertexColors,
+      hasColourAttribute: !!models.face.colors,
     } : null,
     views: currentViews(),
+    skinPalette: LOOK,
+    yaw: SHOTS[state.shot].yaw || 0,
+    elevation: SHOTS[state.shot].elevation || 0,
     expression: Array.from(state.faceEma).map((value) => Math.round(value * 1000) / 1000),
     poseDeg: Array.from(state.poseDeg, (value) => Math.round(value * 100) / 100),
   };
 }
 
 const api = {
-  get mode() { return state.mode; },
+  get mode() { return SHOTS[state.shot].kind; },
+  get shot() { return state.shot; },
+  get look() { return state.look; },
   get ready() { return state.modelsReady; },
   get cameraOn() { return state.cameraOn; },
   get trackerReady() { return state.trackerReady; },
@@ -777,6 +899,8 @@ const api = {
   get fps() { return state.fps; },
   get error() { return state.fatal || state.cameraError || state.trackerError || state.bodyTrackerError; },
   setMode,
+  setShot,
+  setLook,
   setClean,
   startCamera,
   stopCamera,
@@ -827,13 +951,15 @@ async function boot() {
   setupRenderer();
   bindUi();
   setBackground(params.get("bg") || "#000000");
-  setMode(state.mode, false);
+  setShot(state.shot, false);
+  setLook(state.look, false);
   setCameraUi();
   resizeRenderer();
   requestAnimationFrame(tick);
   setLoadingDetail("Loading official GNM Body + GNM Head meshes…");
   await Promise.all([ensureBodyModel(), ensureFaceModel()]);
-  setLoadingDetail("Preparing the blue meshes…");
+  applyLook();
+  setLoadingDetail("Preparing the meshes…");
   solveBody(performance.now());
   solveFace();
   // Let one rendered frame land before removing the loading veil.
