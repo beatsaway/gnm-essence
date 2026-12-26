@@ -1,6 +1,6 @@
 # GNM Essence — raw blue mesh mocap
 
-A small standalone viewer for recording **untextured, all-blue GNM geometry** with live webcam face mocap. It is deliberately just the visual pass: no hair, outfits, skin textures, editor, hair grooming, character library or video generator.
+A small standalone viewer for recording **untextured, all-blue GNM geometry** with live webcam face mocap plus real MediaPipe Pose/Hand-driven arms and hands. It is deliberately just the visual pass: no hair, outfits, skin textures, editor, hair grooming, character library or video generator.
 
 It shows two official Google GNM models side by side or separately:
 
@@ -12,9 +12,9 @@ It shows two official Google GNM models side by side or separately:
 
 Everything visible is one `MeshStandardMaterial` in royal blue (`#1c67ff`), on a black canvas by default. There are no image textures on either mesh.
 
-![GNM Essence — blue Body and Face during a smile and head turn](tests/artifacts/gnm-body-face-blue-smile.png)
+![GNM Essence — blue Body raising tracked arms with a blue Face close-up](tests/artifacts/gnm-body-face-blue-tracked.png)
 
-More captures: [blue body](tests/artifacts/gnm-body-blue.png) · [blue face](tests/artifacts/gnm-face-blue.png) · [portrait split](tests/artifacts/gnm-body-face-blue-portrait.png) · [normal HUD](tests/artifacts/gnm-essence-ui.png)
+More captures: [face/head mocap](tests/artifacts/gnm-body-face-blue-smile.png) · [blue body](tests/artifacts/gnm-body-blue.png) · [blue face](tests/artifacts/gnm-face-blue.png) · [tracked arms, body pass](tests/artifacts/gnm-body-blue-tracked.png) · [portrait split](tests/artifacts/gnm-body-face-blue-portrait.png) · [normal HUD](tests/artifacts/gnm-essence-ui.png)
 
 ## Hosted on GitHub Pages
 
@@ -57,7 +57,7 @@ The default page loads with the normal small HUD. The pure OBS view is the same 
 | `H` | hide/show HUD and pointer (clean mode) |
 | `F` | fullscreen |
 | `B` | cycle canvas background: black → chroma green `#00b140` → transparent → dark navy |
-| `Start camera` button | request webcam and start face mocap |
+| `Start camera` button | request webcam and start face + Pose/Hand mocap |
 
 URL parameters:
 
@@ -67,7 +67,7 @@ URL parameters:
 | `clean` | `1` | hide the HUD/cursor and record only the canvas |
 | `autostart` | `1` | try to open the camera automatically after the meshes load; if the browser needs a click, a minimal **Start camera** button remains |
 | `bg` | `000000` default, any `rrggbb`, `transparent` | canvas background; e.g. `&bg=00b140` for green |
-| `gestures` | `0` | disable the heuristic head-driven body gestures; head rotation and face still follow mocap |
+| `gestures` | `0` | disable the heuristic head-driven gestures; tracked arms/hands, head rotation and face still follow mocap |
 | `mirror` | `0` | turn off selfie left/right swap (default on) |
 
 Examples:
@@ -96,7 +96,7 @@ The clean URL still shows a small centered **Start camera** prompt until the cam
 ### Option B — Chrome window capture (most predictable camera permission)
 
 1. Open e.g. `http://127.0.0.1:8130/?view=body&clean=1` in Chrome.
-2. Click **Start camera**, allow webcam access, and wait for **Camera live · face mocap**.
+2. Click **Start camera**, allow webcam access, and wait for the live status line to show **face tracking · arms/hands tracking** (or the relevant searching/fallback state).
 3. Press `H` if you need to hide UI, `1`/`2`/`3` to choose a pass, and `F`/F11 for fullscreen.
 4. In OBS add **Window Capture** → Chrome → crop to the canvas. Default background is pure black, which is easy to key.
 
@@ -104,7 +104,7 @@ The clean URL still shows a small centered **Start camera** prompt until the cam
 
 Record the pass(es) you need as ordinary OBS video:
 
-- **Body pass** — full-body silhouette, body/head pose, GNM Body's own low-detail face, face-driven body gestures.
+- **Body pass** — full-body silhouette, tracked arm raise/elbow flex/hand curls, head/face mocap, GNM Body's own low-detail face, plus fallback gestures for anything not tracked.
 - **Face pass** — dedicated close-up facial expression and head-turn reference.
 - **Both** — one split-screen control clip if you want both signals in one video.
 
@@ -114,12 +114,14 @@ For a **black-background** pass the blue silhouette can be used as a luma/matte 
 
 ## What is driving the meshes
 
-- **MediaPipe Face Landmarker** runs locally (WASM + `face_landmarker.task` copied into this folder; no CDN at runtime). It produces 52 ARKit-style face blendshape scores and a facial transformation matrix per webcam frame.
+- **MediaPipe Face, Pose and Hand landmarkers** run locally (WASM + all three `.task` models are in `assets/mediapipe`; no CDN at runtime). Face Landmarker produces 52 ARKit-style blendshape scores and a facial transformation matrix. Pose Landmarker Lite produces 33 body landmarks. Hand Landmarker produces up to two hands × 21 landmarks.
 - **Expression**: the blendshapes are converted to the official GNM **21-D expression vector** using the same semantic projection as the working GNM Studio v4 path. GNM Head evaluates its own 17,821-vertex skin/eyes/teeth/tongue. GNM Body receives its official **16 named expression controls** from the same vector.
 - **Head pose**: the facial transformation matrix gives pitch/yaw/roll. GNM Head's neck/head joints follow it; GNM Body's own neck/head joints follow it too.
-- **Body in camera mode**: GNM Body's arms, spine and fingers get subtle presenter idle + the same face/head-driven gesture offsets used by GNM Studio v4 (smile opens the posture, talking moves the hands, head turn leans the torso). This is a heuristic **head-mocap-to-body-gesture** layer, not anatomical full-body pose tracking. See Limitations.
+- **Real body/arm/hand tracking**: Pose Landmarker's shoulder, elbow and wrist landmarks drive GNM Body's left/right **arm raise** and **elbow flex**; Hand Landmarker's finger joints drive left/right **finger curl / open-close grip** on the official GNM finger bones. When Pose/Hand landmarks are present, these tracked arm/hand values **override** the idle and head-driven gesture values for those parts. Face Landmarker remains the authority for face expressions and head rotation.
+- **Fallback, not the only body animation**: if Pose misses the body or a hand is out of frame, the old GNM Studio v4 presenter idle + face/head-driven gesture offsets fill the missing parts (smiling opens posture, talk moves hands, head turns lean the torso). The HUD status line tells you whether it is currently `arms/hands tracking`, `arms/hands searching`, or fallback-driven. `gestures=0` disables only the heuristic fallback gestures.
+- **Not all body joints are tracked**: arm raise, elbow flex and finger curl are driven from Pose/Hand landmarks. Arm-forward stays at the neutral GNM value (no tuned depth signal yet); torso twist/bend, forearm twist, hips and legs remain idle/head-driven only. Pose is a conservative upper-body mapper, not a full skeleton solve. See Limitations.
 - **Identity**: both models use the zero / mean GNM identity. There are no identity sliders in this raw viewer.
-- **Refresh**: both solvers are evaluated at up to ~30 Hz; drawing follows the browser display refresh. Solver time measured in Node was about 10 ms for GNM Body and 4 ms for GNM Head per solve on this machine; actual FPS depends on GPU and screen size. Headless SwiftShader is much slower than a real GPU and is not a performance benchmark.
+- **Refresh**: both solvers are evaluated at up to ~30 Hz; drawing follows the browser display refresh. Pose/Hand detection runs on each new webcam frame while the body trackers are loading/ready. Solver time measured in Node was about 10 ms for GNM Body and 4 ms for GNM Head per solve; actual FPS depends on GPU, MediaPipe delegates and screen size. Headless SwiftShader is much slower than a real GPU and is not a performance benchmark.
 
 ### What is deliberately absent
 
@@ -127,11 +129,11 @@ No skin texture, hair groom, eyebrows/lashes, clothes, accessories, background s
 
 ## Limitations
 
-- **No true body/hand pose tracking.** The camera tracks your face and head. GNM Body's head follows your real head rotation and its face follows your expressions, but its arms and fingers do not reconstruct your arms/hands; they respond through heuristics to your face/head. If you need actual shoulder/arm/hand mocap, this version does not claim to provide it.
+- **This is upper-body landmark tracking, not a full-body mocap solver.** It tracks face/head, arm raise, elbow flex and finger curl/open-close from MediaPipe Face + Pose Lite + Hand. It does **not** track legs, hips, torso twist/bend, forearm twist, or arm-forward depth; those stay idle/fallback. The landmark→GNM control calibration is conservative and was tested with synthetic raised-arm/fist landmarks, not tuned against a large set of real users. Keep arms within moderate ranges.
 - **Mean GNM identity** for both Body and Face. It is not the 3DGEN or RGNM bridge character and has no identity/ethnicity controls here.
-- **Headless test camera is not a human face.** Automated tests verify the camera, local MediaPipe load, mode switching, the exact solver counts, and motion from injected ARKit-style values through the same expression/pose/body path. Live expression quality on a real face was not measured in this environment.
-- **GNM Body preview limitations carry over**: simplified browser subsets (42 identity dims / 16 expression dims), no trained pose correctives for extreme bends, and GNM Body's own face is lower-detail than the standalone GNM Head model. That is why the **Face** pass uses the standalone GNM Head for close-up reference.
-- **Body and Face in BOTH are two separate meshes**, both driven from the same mocap. They are not stitched into one character, and they use different GNM browser models/identities.
+- **Headless test camera is not a human.** Automated tests verify the camera, local Face + Pose + Hand model loads, mode switching, exact solver counts, expression/head motion from injected ARKit-style values, and real arm/grip movement from injected 33-point pose + 21-point hand landmarks through the same `retargetBody` → GNMBody pipeline. A real-person webcam test is still the right final check; it was not available in this environment.
+- **GNM Body preview limitations carry over**: simplified browser subsets (42 identity dims / 16 expression dims), no trained pose correctives for extreme bends, and GNM Body's own face is lower-detail than the standalone GNM Head model. Extreme tracked arm raises can self-intersect or pinch near wrists; that is why the **Face** pass uses the standalone GNM Head for close-up reference. Keep arm poses moderate.
+- **Body and Face in BOTH are two separate meshes**, both driven from the same face mocap; Body additionally receives Pose/Hand tracking. They are not stitched into one character, and they use different GNM browser models/identities.
 - **No export or recording inside the app.** Use OBS, screen recorder, or browser capture.
 - The viewer is designed for localhost and a current Chrome/Edge. Safari/Firefox are not validated.
 
@@ -145,13 +147,14 @@ Needs Node with a built-in WebSocket (Node 22+ recommended; tested on Node 26) a
 
 - initial interactive HUD state; full GNM Body **37,105 vertices / 72,464 triangles** and GNM Face **17,821 / 18,437 UV / 33,788 triangles**;
 - one blue mesh per scene, material `#1c67ff` (`MeshStandardMaterial`) with no texture map;
-- real **Start camera** button → MediaPipe local wasm/model load → tracker ready;
+- real **Start camera** button → local MediaPipe wasm + Face/Pose/Hand models → all trackers ready;
 - **Body**, **Face**, and **Both** mode switching in clean mode;
-- injected ARKit-style mocap: the last run moved **30,627 body vertices** (max ≈ 18.9 cm including the head-driven arm gesture) and all **18,437 face UV vertices** (max ≈ 5.9 cm), with pose `[4, 18, 3]` and expression max ≈ 2.81. The check asserts meaningful motion (> 1 cm and hundreds/thousands of vertices), not these exact counts — frame timing can vary them slightly;
+- injected face mocap: the last run moved 30,584 body vertices (max ≈ 16.6 cm through fallback/head-driven gesture) and all 18,437 face UV vertices (max ≈ 5.9 cm), with pose `[4, 18, 3]` and expression max ≈ 2.81;
+- injected 33-point raised-arm pose + fist hand landmarks through `retargetBody`: both `arm_lift` = 92, both `elbow` ≈ 61.9°, both `grip` = 76, and the GNM Body moved 30,555 vertices by up to ≈ 78.6 cm. The check asserts thresholds, not these exact run-to-run numbers;
 - clean **autostart** URL works for OBS-style use;
 - portrait **Both** becomes body-top / face-bottom (800×1340 test).
 
-It writes the screenshots in `tests/artifacts/`. The fake camera is a test pattern, so the injected motion check is what proves the real solver path; the app never substitutes demo motion for a real face when the camera is live.
+It writes the screenshots in `tests/artifacts/` (including [tracked arms](tests/artifacts/gnm-body-face-blue-tracked.png)). The fake camera is a test pattern, so the injected expression + pose/hand landmark checks are what prove the solver path; live app frames use the same downstream `applyMocapValues`, `retargetBody`, and GNMBody solve functions.
 
 ## Files and provenance
 
@@ -159,6 +162,7 @@ It writes the screenshots in `tests/artifacts/`. The fake camera is a test patte
 |---|---|
 | `app.js` | renderer, both GNM mesh builders, camera/mocap loop, UI and debug API |
 | `src/bodyMotion.js` | GNM Body pose map, idle values and head-driven gesture values (adapted from `gnm_v4`) |
+| `src/body-tracker.js` | MediaPipe Pose + Hand landmarkers and the conservative `retargetBody` arm/elbow/finger mapper |
 | `src/config.js`, `src/pose.js`, `src/head-body-driver.js` | semantic expression projection, head-pose smoothing and head→body gesture helpers adapted from local `gnm_v4` |
 | `serve.mjs` | zero-dependency localhost static server (default port 8130) |
 | `start.bat` | Windows one-click server + browser launcher |
@@ -167,7 +171,7 @@ It writes the screenshots in `tests/artifacts/`. The fake camera is a test patte
 | `assets/models/body/` | official GNM Body v4.0 browser data + `GNMBodySolver` + Apache-2.0 licence text |
 | `assets/models/head/` | official GNM Head v4 browser data + `GNMSec5Demo` |
 | `assets/vendor/three.min.js` | Three.js r134 (MIT; licence alongside) |
-| `assets/mediapipe/` | MediaPipe Tasks Vision 0.10.18 bundle/WASM + `face_landmarker.task` (Apache-2.0), copied from the local 3d-gen install for offline use |
+| `assets/mediapipe/` | MediaPipe Tasks Vision 0.10.18 bundle/WASM + local `face_landmarker.task`, `pose_landmarker_lite.task`, `hand_landmarker.task` (Apache-2.0), for offline use |
 
 Source references for the GNM assets are in `assets/models/body/README.md` and `assets/models/head/README.md`; see [NOTICE.md](NOTICE.md) for licences. The mocap/expression helpers were taken from the working local `gnm_v4` project. Nothing in this folder loads network scripts at runtime.
 
@@ -179,12 +183,13 @@ Source references for the GNM assets are in `assets/models/body/README.md` and `
 __gnmEssence.setMode("body");      // body | face | both
 __gnmEssence.setClean(true);
 __gnmEssence.startCamera();
-__gnmEssence.debug.stats();         // counts, viewports, FPS, expression, pose
+__gnmEssence.debug.stats();         // counts, viewports, FPS, expressions, bodyTracked
 __gnmEssence.debug.applyMocap({     // test/pose a live mocap vector for N seconds
   jawOpen: 0.65, mouthSmileLeft: 0.85, mouthSmileRight: 0.85,
 }, [4, 18, 3], 8, true);
+__gnmEssence.debug.applyBodyLandmarks(poseLandmarks33, handResults, 8, true);
 __gnmEssence.debug.snapshot();
 __gnmEssence.debug.motion();        // max / changed vertex counts vs snapshot
 ```
 
-`debug.applyMocap` only exists for deterministic inspection; real camera frames use the same downstream `applyMocapValues` function.
+`debug.applyMocap` and `debug.applyBodyLandmarks` only exist for deterministic inspection; real camera frames use the same downstream `applyMocapValues`, Pose/Hand detection and `retargetBody` functions.

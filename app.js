@@ -2,6 +2,7 @@ import { HeadPose } from "./src/pose.js";
 import { HeadBodyDriver } from "./src/head-body-driver.js";
 import { gnmExpression } from "./src/config.js";
 import { applyBodyPose, idleValues } from "./src/bodyMotion.js";
+import { BodyTracker, retargetBody } from "./src/body-tracker.js";
 
 const $ = (selector) => document.querySelector(selector);
 const params = new URLSearchParams(location.search);
@@ -21,6 +22,9 @@ const state = {
   starting: false,
   trackerReady: false,
   trackerError: null,
+  bodyTrackerReady: false,
+  bodyTrackerError: null,
+  bodyTracked: null,
   modelsReady: false,
   fatal: null,
   hasFace: false,
@@ -30,9 +34,10 @@ const state = {
   bgHex: 0,
   bgAlpha: 1,
   faceEma: new Float32Array(21),
-  bodyOffsets: null,
+  headOffsets: null,
   poseDeg: [0, 0, 0],
   debugOverride: null,
+  debugBodyOverride: null,
   overrideActive: false,
   lastVideoTime: -1,
   fps: 0,
@@ -52,6 +57,9 @@ let renderer = null;
 let blueMaterial = null;
 let trackerLandmarker = null;
 let trackerPromise = null;
+let trackerRuntimePromise = null;
+let bodyTracker = null;
+let bodyTrackerPromise = null;
 let headBodyDriver = new HeadBodyDriver();
 const headPose = new HeadPose({ smooth: 0.45, maxDeg: 55 });
 headPose.set(state.mirror);
@@ -70,8 +78,20 @@ let viewportCache = { key: "", views: [] };
 function setStatus(text, kind = "") {
   const el = $("#status");
   if (!el) return;
+  if (el.textContent === text && el.className === kind) return;
   el.textContent = text;
   el.className = kind;
+}
+
+function refreshTrackingStatus() {
+  if (!state.cameraOn) return;
+  const face = state.trackerError
+    ? "face unavailable"
+    : state.trackerReady ? (state.hasFace ? "face tracking" : "face searching") : "face loading";
+  const body = state.bodyTrackerError
+    ? "arms/hands unavailable"
+    : state.bodyTrackerReady ? (state.bodyTracked ? "arms/hands tracking" : "arms/hands searching") : "arms/hands loading";
+  setStatus(`Camera live · ${face} · ${body}`, state.trackerError || state.bodyTrackerError ? "error" : "live");
 }
 
 function setLoadingDetail(text) {
@@ -374,10 +394,15 @@ function solveBody(now) {
   const model = models.body;
   if (!model) return;
   const values = idleValues(now / 1000);
-  if (state.bodyOffsets) {
-    for (const key of Object.keys(state.bodyOffsets)) {
-      values[key] = (values[key] || 0) + state.bodyOffsets[key];
+  if (state.headOffsets) {
+    for (const key of Object.keys(state.headOffsets)) {
+      values[key] = (values[key] || 0) + state.headOffsets[key];
     }
+  }
+  // Real arm/hand landmarks are absolute GNM pose controls and take priority
+  // over idle values and head-driven gesture offsets for the keys they cover.
+  if (state.bodyTracked) {
+    for (const key of Object.keys(state.bodyTracked)) values[key] = state.bodyTracked[key];
   }
   applyBodyPose(values, model.solver, model.rotations);
   setBodyExpression(state.faceEma);
@@ -423,9 +448,9 @@ function applyMocapValues(bs, deg, hasFace, now) {
   for (let i = 0; i < 21; i++) state.faceEma[i] = smooth * state.faceEma[i] + (1 - smooth) * targetExpression[i];
   state.poseDeg = [deg[0] || 0, deg[1] || 0, deg[2] || 0];
   if (state.gestures) {
-    state.bodyOffsets = headBodyDriver.sample(bs || {}, state.poseDeg, DEMEANOR, now / 1000);
+    state.headOffsets = headBodyDriver.sample(bs || {}, state.poseDeg, DEMEANOR, now / 1000);
   } else {
-    state.bodyOffsets = {
+    state.headOffsets = {
       head_pitch: state.poseDeg[0],
       head_yaw: state.poseDeg[1],
       head_roll: state.poseDeg[2],
@@ -434,30 +459,53 @@ function applyMocapValues(bs, deg, hasFace, now) {
 }
 
 function sampleMocap(now) {
-  const override = state.debugOverride;
-  if (override && now < override.until) {
+  const faceOverride = state.debugOverride && now < state.debugOverride.until ? state.debugOverride : null;
+  const bodyOverride = state.debugBodyOverride && now < state.debugBodyOverride.until ? state.debugBodyOverride : null;
+  if (faceOverride) {
     state.overrideActive = true;
-    applyMocapValues(override.bs, override.deg, true, now);
-    return;
+    applyMocapValues(faceOverride.bs, faceOverride.deg, true, now);
   }
+  if (bodyOverride) state.bodyTracked = retargetBody(bodyOverride.pose || null, bodyOverride.hands || []);
+  if (faceOverride || bodyOverride) { refreshTrackingStatus(); return; }
+
   if (state.overrideActive) {
     state.overrideActive = false;
     state.debugOverride = null;
     if (!state.cameraOn || !state.trackerReady) applyMocapValues({}, [0, 0, 0], false, now);
   }
-  if (!state.cameraOn || !state.trackerReady || !trackerLandmarker) return;
+  if (state.debugOverride) state.debugOverride = null;
+  if (state.debugBodyOverride) {
+    state.debugBodyOverride = null;
+    if (!state.cameraOn || !state.bodyTrackerReady) state.bodyTracked = null;
+  }
+  if (!state.cameraOn) {
+    if (!state.bodyTrackerReady) state.bodyTracked = null;
+    return;
+  }
   if (video.readyState < 2 || video.currentTime === state.lastVideoTime) return;
   state.lastVideoTime = video.currentTime;
-  let detected;
-  try {
-    detected = detectFace(video, now);
-  } catch (error) {
-    console.warn("MediaPipe detect failed:", error);
-    detected = { hasFace: false, bs: {}, matrix: null };
+
+  let detected = { hasFace: false, bs: {}, matrix: null };
+  if (state.trackerReady && trackerLandmarker) {
+    try {
+      detected = detectFace(video, now);
+    } catch (error) {
+      console.warn("MediaPipe face detect failed:", error);
+    }
   }
-  state.hasFace = detected.hasFace;
+  if (state.bodyTrackerReady && bodyTracker) {
+    try {
+      state.bodyTracked = bodyTracker.detect(video, now);
+    } catch (error) {
+      console.warn("MediaPipe pose/hand detect failed:", error);
+      state.bodyTracked = null;
+    }
+  } else {
+    state.bodyTracked = null;
+  }
   const deg = headPose.update(detected.matrix, detected.hasFace);
   applyMocapValues(detected.hasFace ? detected.bs : {}, deg, detected.hasFace, now);
+  refreshTrackingStatus();
 }
 
 function detectFace(source, now) {
@@ -475,13 +523,22 @@ function detectFace(source, now) {
   return out;
 }
 
+function mediaRuntime() {
+  if (trackerRuntimePromise) return trackerRuntimePromise;
+  trackerRuntimePromise = (async () => {
+    const mp = await import(new URL("./assets/mediapipe/vision_bundle.mjs", import.meta.url).href);
+    const vision = await mp.FilesetResolver.forVisionTasks(new URL("./assets/mediapipe/wasm", import.meta.url).href);
+    return { mp, vision };
+  })().catch((error) => { trackerRuntimePromise = null; throw error; });
+  return trackerRuntimePromise;
+}
+
 async function ensureTracker() {
   if (state.trackerReady) return trackerLandmarker;
   if (trackerPromise) return trackerPromise;
   trackerPromise = (async () => {
     setStatus("Camera live · loading face tracker…", "live");
-    const mp = await import(new URL("./assets/mediapipe/vision_bundle.mjs", import.meta.url).href);
-    const vision = await mp.FilesetResolver.forVisionTasks(new URL("./assets/mediapipe/wasm", import.meta.url).href);
+    const { mp, vision } = await mediaRuntime();
     const options = (delegate) => ({
       baseOptions: {
         modelAssetPath: new URL("./assets/mediapipe/face_landmarker.task", import.meta.url).href,
@@ -506,11 +563,28 @@ async function ensureTracker() {
   return trackerPromise;
 }
 
+async function ensureBodyTrackers() {
+  if (state.bodyTrackerReady && bodyTracker) return bodyTracker;
+  if (bodyTrackerPromise) return bodyTrackerPromise;
+  bodyTrackerPromise = (async () => {
+    setStatus("Camera live · loading pose + hand trackers…", "live");
+    const { mp, vision } = await mediaRuntime();
+    const tracker = new BodyTracker();
+    await tracker.init(mp, vision);
+    bodyTracker = tracker;
+    state.bodyTrackerReady = true;
+    return tracker;
+  })().catch((error) => { bodyTrackerPromise = null; throw error; });
+  return bodyTrackerPromise;
+}
+
 async function startCamera() {
   if (state.cameraOn || state.starting) return;
   state.starting = true;
   state.cameraError = null;
   state.trackerError = null;
+  state.bodyTrackerError = null;
+  state.bodyTracked = null;
   document.body.classList.remove("tracker-error");
   setCameraUi();
   setStatus("Requesting camera…");
@@ -529,7 +603,7 @@ async function startCamera() {
     state.cameraOn = true;
     state.lastVideoTime = -1;
     setCameraUi();
-    setStatus("Camera live · loading face tracker…", "live");
+    setStatus("Camera live · loading face + pose/hand trackers…", "live");
   } catch (error) {
     if (stream) for (const track of stream.getTracks()) track.stop();
     video.srcObject = null;
@@ -542,19 +616,26 @@ async function startCamera() {
     setStatus(state.cameraError, "error");
     return;
   }
-  try {
-    await ensureTracker();
-    setStatus("Camera live · face mocap", "live");
-  } catch (error) {
-    console.warn("Face tracker failed:", error);
-    state.trackerError = String(error?.message || error);
-    document.body.classList.add("tracker-error");
-    setStatus(`Face tracker unavailable: ${state.trackerError}`, "error");
-  } finally {
-    state.starting = false;
-    state.trackerReady = !!trackerLandmarker;
-    setCameraUi();
+  const [faceResult, bodyResult] = await Promise.allSettled([ensureTracker(), ensureBodyTrackers()]);
+  if (faceResult.status === "rejected") {
+    console.warn("Face tracker failed:", faceResult.reason);
+    state.trackerError = String(faceResult.reason?.message || faceResult.reason);
+    state.trackerReady = false;
+  } else {
+    state.trackerReady = true;
   }
+  if (bodyResult.status === "rejected") {
+    console.warn("Pose/hand tracker failed:", bodyResult.reason);
+    state.bodyTrackerError = String(bodyResult.reason?.message || bodyResult.reason);
+    state.bodyTrackerReady = false;
+    state.bodyTracked = null;
+  } else {
+    state.bodyTrackerReady = true;
+  }
+  document.body.classList.toggle("tracker-error", !!state.trackerError);
+  state.starting = false;
+  setCameraUi();
+  refreshTrackingStatus();
 }
 
 function stopCamera() {
@@ -563,7 +644,9 @@ function stopCamera() {
   video.srcObject = null;
   state.cameraOn = false;
   state.trackerReady = false;
+  state.bodyTrackerReady = false;
   state.hasFace = false;
+  state.bodyTracked = null;
   state.lastVideoTime = -1;
   document.body.classList.remove("camera-on", "tracker-error");
   setCameraUi();
@@ -652,10 +735,16 @@ function debugStats() {
     clean: state.clean,
     cameraOn: state.cameraOn,
     trackerReady: state.trackerReady,
+    bodyTrackerReady: state.bodyTrackerReady,
+    bodyTrackerError: state.bodyTrackerError,
     hasFace: state.hasFace,
     gestures: state.gestures,
     fps: state.fps,
     debugOverride: !!state.debugOverride,
+    debugBodyOverride: !!state.debugBodyOverride,
+    bodyTracked: state.bodyTracked
+      ? Object.fromEntries(Object.entries(state.bodyTracked).map(([key, value]) => [key, Math.round(value * 100) / 100]))
+      : null,
     body: models.body ? {
       vertices: models.body.vertices,
       triangles: models.body.triangles,
@@ -682,10 +771,11 @@ const api = {
   get ready() { return state.modelsReady; },
   get cameraOn() { return state.cameraOn; },
   get trackerReady() { return state.trackerReady; },
+  get bodyTrackerReady() { return state.bodyTrackerReady; },
   get hasFace() { return state.hasFace; },
   get clean() { return state.clean; },
   get fps() { return state.fps; },
-  get error() { return state.fatal || state.cameraError || state.trackerError; },
+  get error() { return state.fatal || state.cameraError || state.trackerError || state.bodyTrackerError; },
   setMode,
   setClean,
   startCamera,
@@ -699,13 +789,26 @@ const api = {
         headBodyDriver = new HeadBodyDriver();
         headPose.v = cleanDeg.slice();
         state.poseDeg = cleanDeg.slice();
-        state.bodyOffsets = null;
+        state.headOffsets = null;
         state.overrideActive = true;
         applyMocapValues(bs, cleanDeg, true, performance.now());
       }
       return true;
     },
-    clearMocap() { state.debugOverride = null; },
+    applyBodyLandmarks(pose = null, hands = [], seconds = 5, snap = true) {
+      const handList = Array.isArray(hands) ? hands : [];
+      state.debugBodyOverride = {
+        pose: pose || null,
+        hands: handList,
+        until: performance.now() + seconds * 1000,
+      };
+      if (snap) state.bodyTracked = retargetBody(pose || null, handList);
+      return state.bodyTracked;
+    },
+    clearMocap() {
+      state.debugOverride = null;
+      state.debugBodyOverride = null;
+    },
     snapshot() {
       if (!models.body || !models.face) return false;
       debugSnapshot = {

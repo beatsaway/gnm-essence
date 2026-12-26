@@ -93,7 +93,7 @@ try {
   const stats = async () => JSON.parse(await client.evaluate("JSON.stringify(__gnmEssence.debug.stats())"));
   const shot = (name) => client.screenshot(path.join(artifacts, name));
   const waitReady = () => client.waitFor("!!window.__gnmEssence && __gnmEssence.ready === true", 180000);
-  const waitLive = () => client.waitFor("__gnmEssence.cameraOn === true && __gnmEssence.trackerReady === true", 240000);
+  const waitLive = () => client.waitFor("__gnmEssence.cameraOn === true && __gnmEssence.trackerReady === true && __gnmEssence.bodyTrackerReady === true", 300000);
 
   // 1. Normal interactive landing state, before the camera button is pressed.
   await client.navigate(`${baseUrl}/?view=both`, 500);
@@ -104,6 +104,8 @@ try {
   assert.equal(s.ready, true);
   assert.equal(s.mode, "both");
   assert.equal(s.cameraOn, false);
+  assert.equal(s.trackerReady, false);
+  assert.equal(s.bodyTrackerReady, false);
   assert.equal(s.body.vertices, 37105, "full official GNM Body vertex count");
   assert.equal(s.body.triangles, 72464, "all official visible GNM Body triangles, including inner geometry");
   assert.equal(s.face.vertices, 17821, "official GNM Head solver vertices");
@@ -125,9 +127,11 @@ try {
   await waitLive();
   await sleep(700);
   s = await stats();
-  console.log("Live:", JSON.stringify({ cameraOn: s.cameraOn, trackerReady: s.trackerReady, fps: s.fps, views: s.views.map((v) => v.name) }));
+  console.log("Live:", JSON.stringify({ cameraOn: s.cameraOn, trackerReady: s.trackerReady, bodyTrackerReady: s.bodyTrackerReady, fps: s.fps, views: s.views.map((v) => v.name) }));
   assert.equal(s.cameraOn, true);
   assert.equal(s.trackerReady, true);
+  assert.equal(s.bodyTrackerReady, true, "MediaPipe Pose + Hand landmarkers loaded");
+  assert.equal(s.bodyTrackerError, null);
   assert.equal(await client.evaluate("document.body.classList.contains('camera-on')"), true);
 
   // 3. Clean OBS state, body pass, face pass.
@@ -177,8 +181,47 @@ try {
   await sleep(700);
   await shot("gnm-face-blue-smile.png");
 
-  // 5. Portrait layout: body on top, face at the bottom (still clean).
+  // 4b. Inject the Pose + Hand landmark path that live body tracking uses.
+  // The fake test camera has no human body, so this is the deterministic proof
+  // that arm raise, elbow flex and finger curl reach GNMBody's own rig.
   await client.evaluate("__gnmEssence.setMode('both'); true");
+  await sleep(500);
+  await client.evaluate("__gnmEssence.debug.snapshot(); true");
+  const bodyExpression = `(()=>{
+    const pose=Array.from({length:33},()=>({x:.5,y:.5,z:0,visibility:.99}));
+    pose[11]={x:.38,y:.42,z:0,visibility:.99}; pose[12]={x:.62,y:.42,z:0,visibility:.99};
+    pose[13]={x:.30,y:.30,z:0,visibility:.99}; pose[14]={x:.70,y:.30,z:0,visibility:.99};
+    pose[15]={x:.36,y:.16,z:0,visibility:.99}; pose[16]={x:.64,y:.16,z:0,visibility:.99};
+    pose[23]={x:.42,y:.75,z:0,visibility:.99}; pose[24]={x:.58,y:.75,z:0,visibility:.99};
+    const hand=(wx)=>Array.from({length:21},(_,i)=>({x:wx+(i%5)*.005,y:.2+(i%3)*.02,z:0}));
+    const hands=[{landmarks:hand(.36)},{landmarks:hand(.64)}];
+    return JSON.stringify(__gnmEssence.debug.applyBodyLandmarks(pose,hands,12,true));
+  })()`;
+  const bodyApplied = JSON.parse(await client.evaluate(bodyExpression));
+  console.log("Injected arm/grip controls:", JSON.stringify(bodyApplied));
+  assert.ok(bodyApplied.l_arm_lift > 80 && bodyApplied.r_arm_lift > 80, "both arms track the raised pose");
+  assert.ok(bodyApplied.l_elbow > 50 && bodyApplied.r_elbow > 50, "both elbows track the bent pose");
+  assert.ok(bodyApplied.l_grip > 50 && bodyApplied.r_grip > 50, "both fists track the closed-hand landmarks");
+  await sleep(1800);
+  s = await stats();
+  const bodyMotion = JSON.parse(await client.evaluate("JSON.stringify(__gnmEssence.debug.motion())"));
+  console.log("Body tracker state:", JSON.stringify({ bodyTrackerReady: s.bodyTrackerReady, debugBodyOverride: s.debugBodyOverride, bodyTracked: s.bodyTracked, fps: s.fps }));
+  console.log("Body tracker motion:", JSON.stringify(bodyMotion));
+  assert.equal(s.bodyTrackerReady, true);
+  assert.equal(s.debugBodyOverride, true);
+  assert.ok(s.bodyTracked.l_arm_lift > 80 && s.bodyTracked.r_arm_lift > 80);
+  assert.ok(s.bodyTracked.l_grip > 50 && s.bodyTracked.r_grip > 50);
+  assert.ok(bodyMotion.body.max > 0.1, "the GNM Body follows the tracked arm/hand landmarks");
+  assert.ok(bodyMotion.body.changed > 1000, "many GNM Body vertices move with the tracked arms/hands");
+  await shot("gnm-body-face-blue-tracked.png");
+  console.log("Saved: tests/artifacts/gnm-body-face-blue-tracked.png");
+  await client.evaluate("__gnmEssence.setMode('body'); true");
+  await sleep(700);
+  await shot("gnm-body-blue-tracked.png");
+  await client.evaluate("__gnmEssence.setMode('both'); true");
+  await sleep(400);
+
+  // 5. Portrait layout: body on top, face at the bottom (still clean).
   await client.setViewport(800, 1340, 1);
   await sleep(700);
   s = await stats();
@@ -198,11 +241,12 @@ try {
   await waitLive();
   await sleep(700);
   s = await stats();
-  console.log("OBS autostart:", JSON.stringify({ mode: s.mode, clean: s.clean, cameraOn: s.cameraOn, trackerReady: s.trackerReady, views: s.views.map((v) => v.name) }));
+  console.log("OBS autostart:", JSON.stringify({ mode: s.mode, clean: s.clean, cameraOn: s.cameraOn, trackerReady: s.trackerReady, bodyTrackerReady: s.bodyTrackerReady, views: s.views.map((v) => v.name) }));
   assert.equal(s.mode, "body");
   assert.equal(s.clean, true);
   assert.equal(s.cameraOn, true);
   assert.equal(s.trackerReady, true);
+  assert.equal(s.bodyTrackerReady, true);
   assert.deepEqual(s.views.map((view) => view.name), ["body"]);
   assert.equal(await client.evaluate("getComputedStyle(document.getElementById('hud')).display === 'none'"), true);
   await shot("gnm-essence-obs-body.png");
