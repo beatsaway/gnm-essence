@@ -4,6 +4,7 @@ import { gnmExpression } from "./src/config.js";
 import { applyBodyPose, idleValues } from "./src/bodyMotion.js";
 import { BodyTracker, retargetBody } from "./src/body-tracker.js";
 import { LOOK, paintHeadSkin, paintBodySkin } from "./src/gnm-look.js";
+import { createHeadLashRig } from "./src/gnm-lashes.js";
 import { FACE_SYNC, PARAM_COUNTS, parameterDefinition, parameterGroupsFor, registerHeadTierDefinitions } from "./src/gnm-params.js";
 import { PHOTO_MACRO_SCALE, PHOTO_MACROS, suggestIdentityFromLandmarks } from "./src/photo-identity.js";
 import {
@@ -52,6 +53,7 @@ const state = {
   autostart: params.get("autostart") === "1",
   mirror: params.get("mirror") !== "0",
   gestures: params.get("gestures") !== "0",
+  lashes: params.get("lashes") !== "0",
   cameraOn: false,
   starting: false,
   trackerReady: false,
@@ -263,6 +265,24 @@ function setLook(look, updateUrl = true) {
 }
 
 function toggleLook() { setLook(state.look === "skin" ? "blue" : "skin"); }
+
+function updateLashVisibility() {
+  const visible = state.look === "skin" && state.lashes;
+  for (const model of Object.values(models)) {
+    if (model?.lashes) model.lashes.mesh.visible = visible;
+  }
+}
+
+function setLashes(on, updateUrl = true) {
+  state.lashes = !!on;
+  if (updateUrl) {
+    const url = new URL(location.href);
+    if (state.lashes) url.searchParams.delete("lashes");
+    else url.searchParams.set("lashes", "0");
+    history.replaceState(null, "", url.href);
+  }
+  updateLashVisibility();
+}
 
 /** Write one official GNM parameter and update its slider/value readout. */
 function setParameter(actor, kind, index, value) {
@@ -894,6 +914,7 @@ function applyLook() {
   for (const model of Object.values(models)) {
     if (model) model.mesh.material = skin ? skinMaterial : blueMaterial;
   }
+  updateLashVisibility();
   for (const scene of Object.values(scenes)) {
     const lights = scene.userData.lights;
     if (!lights) continue;
@@ -1105,6 +1126,8 @@ async function ensureFaceModel() {
     translation: new Float32Array(3),
     triangles: Math.floor(indices.length / 3),
   };
+  models.face.lashes = createHeadLashRig({ THREE, model: models.face });
+  updateLashVisibility();
   return models.face;
 }
 
@@ -1176,6 +1199,7 @@ function solveFace() {
   }
   model.positions.needsUpdate = true;
   model.normals.needsUpdate = true;
+  if (model.lashes) model.lashes.update();
 }
 
 function applyMocapValues(bs, deg, hasFace, now) {
@@ -1514,6 +1538,7 @@ function bindUi() {
     else if (key === "g") toggleFullscreen();
     else if (key === "h") setClean(!state.clean);
     else if (key === "b") cycleBackground();
+    else if (key === "l") setLashes(!state.lashes);
   });
 }
 
@@ -1568,6 +1593,7 @@ function debugStats() {
     layout: state.layout,
     shotLabel: SHOTS[state.shot].label,
     look: state.look,
+    lashes: models.face?.lashes ? models.face.lashes.debugState() : null,
     headTier: state.headTier,
     headTierResolved: state.headTierResolved,
     headTierDimensions: state.headTierDimensions,
@@ -1642,12 +1668,14 @@ const api = {
   get fps() { return state.fps; },
   get settingsOpen() { return state.settingsOpen; },
   get headTier() { return state.headTierResolved; },
+  get lashes() { return state.lashes; },
   get error() { return state.fatal || state.cameraError || state.trackerError || state.bodyTrackerError; },
   setMode,
   setShot,
   setLayout,
   cycleLayout,
   setLook,
+  setLashes,
   setClean,
   startCamera,
   stopCamera,

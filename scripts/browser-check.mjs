@@ -118,7 +118,12 @@ try {
   assert.equal(s.face.triangles, 33788);
   assert.deepEqual(s.face.parts, ["skin_left", "skin_right", "teeth", "tongue", "eyeballs"]);
   assert.equal(s.body.meshes, 1);
-  assert.equal(s.face.meshes, 1);
+  assert.equal(s.face.meshes, 2, "GNM Head mesh plus the procedural eyelash layer");
+  assert.equal(s.lashes.visible, false, "lashes are hidden in the raw Blue look");
+  assert.equal(s.lashes.strands, 100, "50 upper-lid lashes per eye");
+  assert.equal(s.lashes.meshVertices, 1000, "100 strands × 5 ribbon rings × 2 sides");
+  assert.equal(s.lashes.left.strands, 50);
+  assert.equal(s.lashes.right.strands, 50);
   assert.equal(s.body.materialColor, "#1c67ff");
   assert.equal(s.body.materialHasTexture, false, "the blue pass uses no texture map");
   assert.equal(s.body.materialType, "MeshStandardMaterial");
@@ -644,6 +649,11 @@ try {
   assert.equal(s.body.hasColourAttribute, true);
   assert.equal(s.face.hasColourAttribute, true);
   assert.equal(s.skinPalette.skin, "#b77b5e");
+  assert.equal(s.lashes.visible, true, "Skin look shows the procedural eyelashes");
+  assert.equal(s.lashes.strands, 100);
+  assert.equal(s.lashes.left.strands, 50);
+  assert.equal(s.lashes.right.strands, 50);
+  assert.equal(s.lashes.meshVertices, 1000);
   assert.equal(await client.evaluate("document.getElementById('look-btn').getAttribute('aria-pressed') === 'true' && document.getElementById('look-btn').textContent === 'Blue'"), true);
   await shot("gnm-body-face-skin.png");
   console.log("Saved: tests/artifacts/gnm-body-face-skin.png");
@@ -653,10 +663,32 @@ try {
   await client.evaluate("__gnmEssence.setLayout('body'); true");
   await sleep(700);
   await shot("gnm-body-skin.png");
+  // Eyelash layer: roots/tips follow the posed lid; L toggles it in Skin look.
+  let lashBefore = (await stats()).lashes;
+  await client.evaluate("__gnmEssence.debug.applyMocap({eyeWideLeft:1,eyeWideRight:1,browInnerUp:0.3},[3,10,0],4,true); true");
+  await sleep(500);
+  s = await stats();
+  const lashDelta = (a, b) => Math.max(...a.map((value, index) => Math.abs(value - b[index])));
+  const lashMove = Math.max(
+    lashDelta(s.lashes.left.root, lashBefore.left.root), lashDelta(s.lashes.left.tip, lashBefore.left.tip),
+    lashDelta(s.lashes.right.root, lashBefore.right.root), lashDelta(s.lashes.right.tip, lashBefore.right.tip),
+  );
+  console.log("Skin lashes:", JSON.stringify({ visible: s.lashes.visible, strands: s.lashes.strands, meshVertices: s.lashes.meshVertices, lidMotion: lashMove }));
+  assert.ok(lashMove > 0.00005, "lash roots and tips move with the posed eyelids");
+  await client.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'l'})); true");
+  await sleep(250);
+  s = await stats();
+  assert.equal(s.lashes.visible, false, "L hides the lashes in Skin look");
+  assert.equal(await client.evaluate("__gnmEssence.lashes"), false);
+  await client.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'l'})); true");
+  await sleep(250);
+  s = await stats();
+  assert.equal(s.lashes.visible, true, "L shows the lashes again");
   await client.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'t'})); true");
   await sleep(350);
   s = await stats();
   assert.equal(s.look, "blue", "T toggles back to raw blue");
+  assert.equal(s.lashes.visible, false, "lashes hide again in raw Blue look");
   assert.equal(s.body.materialName, "gnm-blue-mesh");
   assert.equal(s.face.materialName, "gnm-blue-mesh");
   await client.evaluate("__gnmEssence.setLayout('both'); true");

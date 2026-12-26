@@ -1,6 +1,6 @@
 # GNM Essence — GNM Body + GNM Face mocap viewer
 
-A small standalone viewer for recording **GNM Body and GNM Face geometry** with live webcam mocap. The default look is raw blue geometry; an optional **Skin look** procedurally colours skin, lips, brows, eyes, teeth and tongue. Real MediaPipe Pose/Hand tracking drives the arms and hands. It is deliberately just the visual pass: no hair, outfits, photographic skin textures, editor, hair grooming, character library or video generator.
+A small standalone viewer for recording **GNM Body and GNM Face geometry** with live webcam mocap. The default look is raw blue geometry; an optional **Skin look** procedurally colours skin, lips, brows, eyes, teeth and tongue, and shows **procedural upper-eyelid lashes** (50 per eye). Real MediaPipe Pose/Hand tracking drives the arms and hands. It is deliberately just the visual pass: no scalp/body hair, outfits, photographic skin textures, editor, hair grooming, character library or video generator.
 
 **Hosted page:** https://beatsaway.github.io/gnm-essence/
 
@@ -41,7 +41,7 @@ The interface is one thin **44px, full-width** top strip:
 
 There is **no footer, hint bar or persistent status sentence**. `H` hides even the header for clean recording.
 
-Other keys: **`S`** opens Settings · **`Esc`** closes it · **`T`** toggles Blue ↔ Skin · **`G`** fullscreen · **`B`** background · **`H`** hide/show UI. `F` is layout only.
+Other keys: **`S`** opens Settings · **`Esc`** closes it · **`T`** toggles Blue ↔ Skin · **`L`** toggles the eyelashes in Skin look · **`G`** fullscreen · **`B`** background · **`H`** hide/show UI. `F` is layout only.
 
 ### GNM parameters — Settings
 
@@ -123,6 +123,7 @@ Click **Start camera** and allow webcam access once. The state dot turns blue wh
 |---|---|---|
 | `view` | `0`–`9` | shared camera angle (default `0` Front) |
 | `tier` | `auto` (default), `classic`, `balanced`, `high`, `studio` | GNM Head identity detail: Auto, Classic 10D, Balanced 32D, High 96D, or Full 253D (`studio`) |
+| `lashes` | `0` hides the procedural lashes; visible by default in Skin look | eyelash overlay toggle (same as `L` for Skin) |
 | `layout` | `both` (default), `face`, `body` | which layout to show |
 | `look` | `blue` (default), `skin` | raw blue material or procedural Skin look |
 | `clean` | `1` | hide header and cursor; show only the canvas (a Start camera button remains until live) |
@@ -195,15 +196,25 @@ Black background is the safest default for control/matte preprocessing. `&bg=00b
 - **Skin** — `look=skin` or `T`. This is a **procedural vertex-colour look, not a photographic skin texture**. GNM Head gets warm skin shading, rose lips, brow/socket shading, brown irises, off-white sclera and teeth, and a pink tongue. GNMBody uses the same face-colour formulas on its own head plus the official inner-region palette for sclera/iris/pupil/teeth/gums/tongue. There are no hair strands, eyebrows as hair, pores or photo textures, and no colour picker yet.
 - Both looks use the same geometry and mocap; only the material palette and lighting change. Blue remains the default on every reload.
 
+#### Eyelashes
+
+GNM Head has a small procedural **upper-eyelid lash layer** in Skin look: **50 tapered lashes per eye** (100 strands, 1,000 vertices, 800 triangles). It is an original Three.js ribbon rig, not an imported lash asset or a simulation:
+
+- The 50 roots per eye are barycentric points on the official skin triangles, taken along the visible upper-lid boundary of the rest mesh (found by front-view ray casting against the eyeball surface). The static anchor table is `src/gnm-lash-anchors.js`.
+- Each lash is a five-ring tapered ribbon following a small rest-space cubic curl, with length/width/fan variation, longer outer lashes and a subtle inner-to-outer fan. It is dark matte brown (`gnm-lash-dark`).
+- Every solve recomputes each root from the current posed Head vertices and maps its curl through the local skin-triangle deformation. Lashes therefore follow identity, expression, Hold-reset neutral comparison and head turns. They are hidden in Blue look so that look stays a clean control pass.
+- Toggle them in Skin look with **`L`**, or start with `?lashes=0`. Only the upper lids have lashes; there are no lower lashes, no blink-aware downward curl, no wind/physics and no selectable lash style/density yet. On fully closed eyes the lashes remain more upright than a polished groom would be.
+
 ### Deliberately absent
 
-No hair groom, clothes, accessories, background scene, character identity builder, face-builder controls, import/export or video generation. GNMBody's internal eyes/teeth etc. are present; its whole mesh is blue by default. The Skin look is vertex colour only.
+No scalp/body hair groom, clothes, accessories, background scene, character identity builder, face-builder controls, import/export or video generation. GNMBody's internal eyes/teeth etc. are present; its whole mesh is blue by default. The Skin look is vertex colour plus the small procedural upper-lash layer.
 
 ## Limitations
 
 - **Upper-body landmark tracking, not a full-body mocap solver.** Tracks face/head, arm raise, elbow flex and finger curl/open-close from MediaPipe Face + Pose Lite + Hand. It does **not** track legs, hips, torso twist/bend, forearm twist or arm-forward depth; those stay idle/fallback. Calibration was tested with synthetic raised-arm/fist landmarks and has not been tuned against a large real-user set. Keep arms within moderate ranges.
 - **If arms/hands still don't move:** The earlier live bug is fixed — our PoseLandmarker result reader was looking for `poseLandmarks` while this Tasks Vision version returns `landmarks`, so live pose was always null and only fallback gestures moved the Body. A direct regression test now guards this. If it still seems unresponsive: keep shoulders, elbows and both hands inside the webcam frame (Pose needs shoulder→elbow→wrist visible; Hand needs the hand visible), try the Body layout at angle `0`, use good front lighting and a clear background, and hover the small header status dot to see whether arms/hands are `tracking` or `searching`. Hands raised above the top of the frame or behind the head will not be mapped to arms; keep them visible. The Pose and Hand `.task` models are local assets on the hosted repo.
 - **Skin look is procedural, not photoreal texture.** Per-vertex colours and fixed palette values: warm skin, rose lips, brown iris, off-white teeth, pink tongue. No pores, fine skin detail, hair eyebrows or selectable skin/eye tones; GNMBody's inner colours are simpler than the standalone Head's. Use Blue for a neutral control pass.
+- **One eyebrow raised is not independently mapped.** The browser GNM Head/body expression target is 21 localized components and the hand-written semantic map uses only `browInnerUp` (inside symmetric `EYE_SURPRISE`) among the brow blendshapes. MediaPipe's `browOuterUpLeft` / `browOuterUpRight` (and `browDownLeft` / `browDownRight`) are mirror-swapped and accepted as inputs, but no GNM semantic row uses them, so mostly one-sided brow motion produces little or no visible asymmetry. Left/right mouth controls do have separate GNM rows (`MOUTH_LEFT` / `MOUTH_RIGHT`), which is why one mouth corner moves well. A true one-brow control needs asymmetric eyebrow-capable GNM expression rows or a new tuned mapping, not just a mirror fix.
 - **Mean GNM identity** for both Body and Face; not the 3DGEN/RGNM bridge and no identity/ethnicity controls.
 - **Headless test camera is not a human.** Tests verify camera, local Face + Pose + Hand model loads, all ten angles, layout cycling, exact solver counts, expression/head motion from injected ARKit values, and arm/grip movement from injected 33-point pose + 21-point hand landmarks through the same `retargetBody` → GNMBody path. Real-person webcam quality still needs user testing.
 - **GNM Body preview limits carry over:** browser subsets (42 identity dims / 16 expression dims), no trained pose correctives for extreme bends, and its own face is lower-detail than standalone GNM Head. Extreme tracked arm raises can self-intersect/pinch near wrists; keep arm poses moderate.
@@ -224,7 +235,7 @@ Needs Node 22+ recommended (tested on Node 26; built-in WebSocket) and Chrome or
 - real **Start camera** → local MediaPipe Face + Pose + Hand models all ready;
 - all **ten angle keys `0`–`9`** via actual key events: both panels use the chosen yaw/elevation and Both layout remains unchanged;
 - **`F` cycles layout** Both → Face → Body → Both while keeping angle 0, and the layout button text tracks it;
-- **Skin look**: both meshes switch to vertex-coloured `gnm-skin-look`, both colour attributes exist, palette present; `T` returns to blue;
+- **Skin look + lashes**: both meshes switch to vertex-coloured `gnm-skin-look`, both colour attributes exist, palette present; GNM Head then has 2 meshes, the procedural lash layer is visible with 100 strands / 1,000 mesh vertices (50 per eye), roots/tips move when the eyelids move, the `L` key toggles it, and `T` returns to Blue where lashes hide again; blue starts with the lash layer hidden;
 - **Settings drawer** via the real header button: 332 parameter inputs exist = Head 253 identity slots + 21 expression, Body 42 identity + 16 expression; default Head tier Auto resolves on this machine to Balanced 32D with 32 active Head identity rows and 10 visible Head groups; Head/Body tabs; full-width header stays, canvas yields room, Both remains side-by-side on desktop;
 - **Head identity detail tiers** via the actual selector: options Auto / Classic 10D / Balanced 32D / High 96D / Full 253D; Classic 10D, High 96D, and Full 253D activate 10, 96 and 253 identity rows; zero-valued extra rows leave geometry unchanged; at Full, official extended slider **Head 006** (index 11) moves 18,434 vertices; switching down to Classic hides that row while preserving its value; Reset clears it; Balanced 32D is restored for the rest of the check;
 - Head identity PC 1 moves all 18,437 Head vertices (max ≈ 1.73 cm); Head expression offset moves 6,418 Head vertices; Body identity PC moves 30k+ Body vertices and leaves the separate Head untouched (0 change); Body expression offset moves 30k+ Body vertices; Reset returns all four vectors to zero; Esc closes and S toggles;
@@ -237,7 +248,7 @@ Needs Node 22+ recommended (tested on Node 26; built-in WebSocket) and Chrome or
 - clean **autostart** URL works for OBS-style use;
 - portrait Both becomes body-top / face-bottom (800×1340 test).
 
-The check writes the screenshots in `tests/artifacts/`, including the [0–9 angle sheet](tests/artifacts/gnm-shots-0-9.png), [Skin look](tests/artifacts/gnm-body-face-skin.png), [Settings Head](tests/artifacts/gnm-settings-head.png), [Settings Body](tests/artifacts/gnm-settings-body.png), [Head Full 253D](tests/artifacts/gnm-head-tier-253d.png), [Photo reveal panel](tests/artifacts/gnm-photo-panel.png), [Photo applied](tests/artifacts/gnm-photo-applied.png), and [tracked arms](tests/artifacts/gnm-body-face-blue-tracked.png). The fake camera is a test pattern; injected expression + Pose/Hand landmarks are what prove the solver path. Live app frames use the same downstream `applyMocapValues`, `retargetBody`, and GNMBody solve functions.
+The check writes the screenshots in `tests/artifacts/`, including the [0–9 angle sheet](tests/artifacts/gnm-shots-0-9.png), [Skin look with lashes](tests/artifacts/gnm-body-face-skin.png), [face close-up with lashes](tests/artifacts/gnm-face-skin.png), [Settings Head](tests/artifacts/gnm-settings-head.png), [Settings Body](tests/artifacts/gnm-settings-body.png), [Head Full 253D](tests/artifacts/gnm-head-tier-253d.png), [Photo reveal panel](tests/artifacts/gnm-photo-panel.png), [Photo applied](tests/artifacts/gnm-photo-applied.png), and [tracked arms](tests/artifacts/gnm-body-face-blue-tracked.png). The fake camera is a test pattern; injected expression + Pose/Hand landmarks are what prove the solver path. Live app frames use the same downstream `applyMocapValues`, `retargetBody`, and GNMBody solve functions.
 
 Manual real-photo QA (not part of `npm test`, since the photos are not vendored): two public hands-raised photos were run through the actual local Pose + Hand models. Both returned 33 landmarks; the webcam-style upper-body photo returned one Hand. Its raised hand mapped to `l_arm_lift ≈ 52.5`, `l_elbow ≈ 105`, while the hiker with both arms up mapped both to `arm_lift = 92`. This confirms live Pose results are now being read and drive the Body rather than being silently dropped.
 
@@ -249,6 +260,8 @@ Manual real-photo QA (not part of `npm test`, since the photos are not vendored)
 | `src/bodyMotion.js` | GNM Body pose map, idle values and head-driven gesture values (adapted from `gnm_v4`) |
 | `src/body-tracker.js` | MediaPipe Pose + Hand landmarkers and conservative `retargetBody` arm/elbow/finger mapper |
 | `src/gnm-look.js` | procedural Skin-look vertex colours for GNM Body and GNM Head |
+| `src/gnm-lashes.js` | original procedural 50-per-eye upper-eyelid lash ribbons; anchors, local skin-deformation mapping and per-frame update |
+| `src/gnm-lash-anchors.js` | 100 rest-pose barycentric lash root anchors on official GNM Head skin triangles (ray-cast upper-lid boundary) |
 | `src/gnm-params.js` | official GNM Head/Body parameter labels, groups and ranges, plus the fitted face-sync approximation matrices |
 | `src/gnm-head-tiers.js` | lazy GNM Head v4 identity tiers (Classic 10D → Balanced 32D → High 96D → Full 253D) and expanded GNMSolver construction |
 | `src/photo-identity.js` | photo landmark metrics → seven damped shape macros → ten GNM Head identity values (adapted from local GNM Studio's scanner) |
