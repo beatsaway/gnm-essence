@@ -1,10 +1,11 @@
-import { HeadPose } from "./src/pose.js";
+import { HeadPose, eulerFromMatrix } from "./src/pose.js";
 import { HeadBodyDriver } from "./src/head-body-driver.js";
 import { gnmExpression } from "./src/config.js";
 import { applyBodyPose, idleValues } from "./src/bodyMotion.js";
 import { BodyTracker, retargetBody } from "./src/body-tracker.js";
 import { LOOK, paintHeadSkin, paintBodySkin } from "./src/gnm-look.js";
 import { FACE_SYNC, PARAM_COUNTS, PARAM_GROUPS, parameterDefinition } from "./src/gnm-params.js";
+import { PHOTO_MACRO_SCALE, PHOTO_MACROS, suggestIdentityFromLandmarks } from "./src/photo-identity.js";
 
 const $ = (selector) => document.querySelector(selector);
 const params = new URLSearchParams(location.search);
@@ -95,6 +96,10 @@ let trackerPromise = null;
 let trackerRuntimePromise = null;
 let bodyTracker = null;
 let bodyTrackerPromise = null;
+let photoLandmarker = null;
+let photoLandmarkerPromise = null;
+let photoCanvas = null;
+const photoState = { token: 0, previewUrl: null, suggestion: null };
 let headBodyDriver = new HeadBodyDriver();
 const headPose = new HeadPose({ smooth: 0.45, maxDeg: 55 });
 headPose.set(state.mirror);
@@ -184,6 +189,7 @@ function cycleBackground() {
 function setClean(on) {
   state.clean = !!on;
   if (state.clean && state.settingsOpen) setSettingsOpen(false);
+  if (state.clean) closePhotoDialog();
   document.body.classList.toggle("clean", state.clean);
   const url = new URL(location.href);
   if (state.clean) url.searchParams.set("clean", "1"); else url.searchParams.delete("clean");
@@ -420,6 +426,215 @@ function buildSettings() {
     scroller.appendChild(pane);
   }
   setSettingsTab(state.settingsTab, false);
+}
+
+async function ensurePhotoLandmarker() {
+  if (photoLandmarker) return photoLandmarker;
+  if (photoLandmarkerPromise) return photoLandmarkerPromise;
+  photoLandmarkerPromise = (async () => {
+    const { mp, vision } = await mediaRuntime();
+    const options = (delegate) => ({
+      baseOptions: {
+        modelAssetPath: new URL("./assets/mediapipe/face_landmarker.task", import.meta.url).href,
+        delegate,
+      },
+      runningMode: "IMAGE",
+      numFaces: 2,
+      outputFaceBlendshapes: false,
+      outputFacialTransformationMatrixes: true,
+    });
+    let landmarker;
+    try {
+      landmarker = await mp.FaceLandmarker.createFromOptions(vision, options("GPU"));
+    } catch (error) {
+      console.warn("Photo FaceLandmarker GPU unavailable; using CPU:", error);
+      landmarker = await mp.FaceLandmarker.createFromOptions(vision, options("CPU"));
+    }
+    photoLandmarker = landmarker;
+    return landmarker;
+  })().catch((error) => { photoLandmarkerPromise = null; throw error; });
+  return photoLandmarkerPromise;
+}
+
+function resetPhotoDialog() {
+  photoState.token++;
+  photoState.suggestion = null;
+  if (photoState.previewUrl) {
+    URL.revokeObjectURL(photoState.previewUrl);
+    photoState.previewUrl = null;
+  }
+  const preview = $("#photo-preview");
+  if (preview) { preview.hidden = true; preview.removeAttribute("src"); }
+  const status = $("#photo-status");
+  if (status) status.hidden = true;
+  const result = $("#photo-result");
+  if (result) result.hidden = true;
+  const bars = $("#photo-macro-bars");
+  if (bars) bars.textContent = "";
+  const error = $("#photo-error");
+  if (error) { error.hidden = true; error.textContent = ""; }
+  const apply = $("#photo-apply-btn");
+  if (apply) apply.disabled = true;
+}
+
+function showPhotoError(message) {
+  photoState.suggestion = null;
+  const status = $("#photo-status");
+  if (status) status.hidden = true;
+  const result = $("#photo-result");
+  if (result) result.hidden = true;
+  const error = $("#photo-error");
+  if (error) { error.textContent = message; error.hidden = false; }
+  const apply = $("#photo-apply-btn");
+  if (apply) apply.disabled = true;
+}
+
+function showPhotoSuggestion(suggestion) {
+  photoState.suggestion = suggestion;
+  const status = $("#photo-status");
+  if (status) { status.textContent = "Face found · suggestions ready"; status.hidden = false; }
+  const bars = $("#photo-macro-bars");
+  if (bars) {
+    bars.textContent = "";
+    for (const macro of PHOTO_MACROS) {
+      const value = suggestion.macros[macro.id] || 0;
+      const percent = Math.round(Math.max(-1, Math.min(1, value / PHOTO_MACRO_SCALE)) * 100);
+      const row = document.createElement("div");
+      row.className = "photo-macro-row";
+      const name = document.createElement("span");
+      name.className = "photo-macro-name";
+      name.textContent = macro.label;
+      const bar = document.createElement("div");
+      bar.className = "photo-macro-bar";
+      const fill = document.createElement("i");
+      const magnitude = Math.abs(percent) / 2;
+      fill.style.left = percent >= 0 ? "50%" : `${50 - magnitude}%`;
+      fill.style.width = `${magnitude}%`;
+      if (percent < 0) fill.classList.add("negative");
+      bar.appendChild(fill);
+      const readout = document.createElement("span");
+      readout.className = "photo-macro-value";
+      readout.textContent = `${percent > 0 ? "+" : ""}${percent}%`;
+      row.append(name, bar, readout);
+      bars.appendChild(row);
+    }
+  }
+  const result = $("#photo-result");
+  if (result) result.hidden = false;
+  const error = $("#photo-error");
+  if (error) error.hidden = true;
+  const apply = $("#photo-apply-btn");
+  if (apply) apply.disabled = false;
+}
+
+async function analyzePhotoFile(file) {
+  const dialog = $("#photo-dialog");
+  resetPhotoDialog();
+  if (dialog && !dialog.open) dialog.showModal();
+  const token = photoState.token;
+  const status = $("#photo-status");
+  const preview = $("#photo-preview");
+  if (status) { status.textContent = "Analyzing on-device…"; status.hidden = false; }
+  if (!file) { showPhotoError("No photo selected."); return; }
+  if (!file.type.startsWith("image/")) {
+    showPhotoError("Choose an image file (JPEG, PNG or WebP).");
+    return;
+  }
+  if (file.size > 25 * 1024 * 1024) {
+    showPhotoError("That image is too large — use a photo under 25 MB.");
+    return;
+  }
+  if (!preview) return;
+  photoState.previewUrl = URL.createObjectURL(file);
+  preview.src = photoState.previewUrl;
+  preview.hidden = false;
+  try {
+    await preview.decode();
+  } catch {
+    if (token !== photoState.token) return;
+    showPhotoError("Could not decode this image. Try a JPEG or PNG photo.");
+    return;
+  }
+  if (token !== photoState.token) return;
+  const imageWidth = preview.naturalWidth, imageHeight = preview.naturalHeight;
+  if (imageWidth < 160 || imageHeight < 160) {
+    showPhotoError("Photo is too small — use an image at least 160 px per side.");
+    return;
+  }
+  if (!photoCanvas) photoCanvas = document.createElement("canvas");
+  const scale = Math.min(1, 1280 / Math.max(imageWidth, imageHeight));
+  photoCanvas.width = Math.max(1, Math.round(imageWidth * scale));
+  photoCanvas.height = Math.max(1, Math.round(imageHeight * scale));
+  const ctx = photoCanvas.getContext("2d", { willReadFrequently: false });
+  if (!ctx) { showPhotoError("This browser could not prepare the image for analysis."); return; }
+  ctx.drawImage(preview, 0, 0, photoCanvas.width, photoCanvas.height);
+
+  let landmarker;
+  try {
+    landmarker = await ensurePhotoLandmarker();
+  } catch (error) {
+    console.warn("Photo face analysis model failed:", error);
+    if (token === photoState.token) showPhotoError("Could not load the on-device face analysis model.");
+    return;
+  }
+  if (token !== photoState.token) return;
+  let result;
+  try {
+    result = landmarker.detect(photoCanvas);
+  } catch (error) {
+    console.warn("Photo face analysis failed:", error);
+    showPhotoError("Face analysis failed on this image. Try another photo.");
+    return;
+  }
+  const faces = result?.faceLandmarks || [];
+  if (!faces.length) { showPhotoError("No face found. Use a clear, front-facing photo."); return; }
+  if (faces.length > 1) { showPhotoError("More than one face found — use a photo with one face."); return; }
+  const landmarks = faces[0];
+
+  const bounds = { minX: 1, maxX: 0, minY: 1, maxY: 0 };
+  for (const point of landmarks) {
+    bounds.minX = Math.min(bounds.minX, point.x); bounds.maxX = Math.max(bounds.maxX, point.x);
+    bounds.minY = Math.min(bounds.minY, point.y); bounds.maxY = Math.max(bounds.maxY, point.y);
+  }
+  if (bounds.maxY - bounds.minY < 0.14 || bounds.maxX - bounds.minX < 0.10) {
+    showPhotoError("Face is too small in this photo. Use a closer portrait.");
+    return;
+  }
+  const matrix = result?.facialTransformationMatrixes?.[0]?.data;
+  if (matrix) {
+    const angles = eulerFromMatrix(matrix);
+    if (angles) {
+      const degrees = 180 / Math.PI;
+      if (Math.abs(angles.yaw * degrees) > 28
+        || Math.abs(angles.pitch * degrees) > 22
+        || Math.abs(angles.roll * degrees) > 22) {
+        showPhotoError("Face is turned too far. Use a more front-facing photo.");
+        return;
+      }
+    }
+  }
+  const suggestion = suggestIdentityFromLandmarks(landmarks, photoCanvas.width, photoCanvas.height);
+  if (!suggestion) {
+    showPhotoError("Could not read the face proportions in this photo. Try another.");
+    return;
+  }
+  if (token !== photoState.token) return;
+  showPhotoSuggestion(suggestion);
+}
+
+function closePhotoDialog() {
+  const dialog = $("#photo-dialog");
+  if (dialog?.open) dialog.close();
+}
+
+function applyPhotoSuggestion() {
+  const suggestion = photoState.suggestion;
+  if (!suggestion) return;
+  const identity = suggestion.identity.slice();
+  closePhotoDialog();
+  for (let i = 0; i < identity.length; i++) setParameter("head", "identity", i, identity[i]);
+  syncFaceSettings("head");
+  nextSolveAt = 0;
 }
 
 function setCameraUi() {
@@ -1005,6 +1220,21 @@ function bindUi() {
   $("#settings-reset")?.addEventListener("click", () => resetParameters());
   $("#sync-body-to-head")?.addEventListener("click", () => syncFaceSettings("body"));
   $("#sync-head-to-body")?.addEventListener("click", () => syncFaceSettings("head"));
+  $("#photo-upload-btn")?.addEventListener("click", () => $("#photo-file")?.click());
+  $("#photo-choose-btn")?.addEventListener("click", () => $("#photo-file")?.click());
+  $("#photo-close")?.addEventListener("click", closePhotoDialog);
+  $("#photo-apply-btn")?.addEventListener("click", applyPhotoSuggestion);
+  $("#photo-file")?.addEventListener("change", (event) => {
+    const input = event.currentTarget;
+    const file = input.files && input.files[0];
+    input.value = "";
+    if (file) analyzePhotoFile(file);
+  });
+  const photoDialog = $("#photo-dialog");
+  photoDialog?.addEventListener("close", resetPhotoDialog);
+  photoDialog?.addEventListener("click", (event) => {
+    if (event.target === photoDialog) photoDialog.close();
+  });
   for (const button of document.querySelectorAll("[data-settings-tab]")) {
     button.addEventListener("click", () => setSettingsTab(button.dataset.settingsTab));
   }
@@ -1021,6 +1251,7 @@ function bindUi() {
   window.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const key = event.key.toLowerCase();
+    if ($("#photo-dialog")?.open) return;
     if (key === "escape" && state.settingsOpen) {
       event.preventDefault();
       setSettingsOpen(false);
@@ -1092,6 +1323,12 @@ function debugStats() {
     clean: state.clean,
     settingsOpen: state.settingsOpen,
     settingsTab: state.settingsTab,
+    photoDialogOpen: !!$("#photo-dialog")?.open,
+    photoSuggestionReady: !!photoState.suggestion,
+    photoSuggestion: photoState.suggestion ? {
+      identity: photoState.suggestion.identity.map((value) => Math.round(value * 1000) / 1000),
+      macros: photoState.suggestion.macros,
+    } : null,
     cameraOn: state.cameraOn,
     trackerReady: state.trackerReady,
     bodyTrackerReady: state.bodyTrackerReady,

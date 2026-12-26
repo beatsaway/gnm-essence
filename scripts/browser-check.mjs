@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { createStaticServer } from "../serve.mjs";
 import { CDP, sleep } from "./cdp.mjs";
 import { poseLandmarksOf, retargetBody } from "../src/body-tracker.js";
+import { FACE_SYNC } from "../src/gnm-params.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const artifacts = path.join(root, "tests", "artifacts");
@@ -283,6 +284,76 @@ try {
   await sleep(200);
   const afterSyncReset = await parameterState();
   assert.ok(Object.values(afterSyncReset).every((actor) => [...actor.identity, ...actor.expression].every((value) => value === 0)), "Reset after sync returns to neutral");
+
+  // 1c. Photo upload: one image analyzed on-device by IMAGE-mode MediaPipe,
+  // then Apply writes Head identity and auto-runs Head → Body.
+  assert.equal(await client.evaluate("(()=>{const b=document.getElementById('photo-upload-btn');const r=b.getBoundingClientRect();return !!b && r.width>0 && r.height>0;})()"), true, "Upload photo button is visible in Settings");
+  await client.evaluate(`(async()=>{
+    const blob = await fetch('/tests/artifacts/gnm-face-blue.png').then((response) => response.blob());
+    const file = new File([blob], 'gnm-face-blue.png', { type: 'image/png' });
+    const transfer = new DataTransfer(); transfer.items.add(file);
+    const input = document.getElementById('photo-file');
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  await client.waitFor("__gnmEssence.debug.stats().photoSuggestionReady === true || (document.getElementById('photo-error') && !document.getElementById('photo-error').hidden)", 180000);
+  await sleep(500);
+  s = await stats();
+  const photoError = await client.evaluate("document.getElementById('photo-error').hidden ? '' : document.getElementById('photo-error').textContent");
+  assert.equal(photoError, "", "the GNM face fixture is detected");
+  assert.equal(s.photoDialogOpen, true);
+  assert.equal(s.photoSuggestionReady, true);
+  assert.equal(s.photoSuggestion.identity.length, 10);
+  assert.ok(s.photoSuggestion.identity.some((value) => Math.abs(value) > 0.01), "photo suggestions are non-neutral");
+  assert.equal(await client.evaluate("document.querySelectorAll('#photo-macro-bars .photo-macro-row').length"), 7);
+  assert.equal(await client.evaluate("document.getElementById('photo-apply-btn').disabled"), false);
+  const photoSuggestion = s.photoSuggestion;
+  console.log("Photo suggestion:", JSON.stringify(photoSuggestion));
+  await shot("gnm-photo-dialog.png");
+  await client.evaluate("__gnmEssence.debug.snapshot(); true");
+  await sleep(100);
+  await client.evaluate("document.getElementById('photo-apply-btn').click(); true");
+  await sleep(900);
+  s = await stats();
+  assert.equal(s.photoDialogOpen, false);
+  assert.equal(s.settingsTab, "body", "photo Apply switches to the Body tab");
+  await shot("gnm-photo-applied.png");
+  const photoParams = await parameterState();
+  const snapToStep = (value) => Number((Math.round((Math.max(-3, Math.min(3, value)) + 3) / 0.05) * 0.05 - 3).toFixed(4));
+  const expectedHead = photoSuggestion.identity.map(snapToStep);
+  const expectedBody = FACE_SYNC.headToBody.map((row) => snapToStep(row.reduce((sum, weight, i) => sum + weight * expectedHead[i], 0)));
+  assert.deepEqual(photoParams.head.identity.map((value) => Number(value.toFixed(4))), expectedHead, "photo sets the snapped Head identity");
+  assert.deepEqual(photoParams.body.identity.slice(24, 34).map((value) => Number(value.toFixed(4))), expectedBody, "photo auto-maps Head identity into Body Face build");
+  const photoMoved = await settingsMotion();
+  assert.ok(photoMoved.face.max > 0.001 && photoMoved.face.changed > 1000, "photo identity deforms the GNM Head");
+  assert.ok(photoMoved.body.max > 0.001 && photoMoved.body.changed > 1000, "photo auto-sync deforms the GNM Body");
+  console.log("Photo applied:", JSON.stringify({ head: photoParams.head.identity, bodyFace: photoParams.body.identity.slice(24, 34), motion: photoMoved }));
+  await client.evaluate("__gnmEssence.resetParameters(); true");
+  await sleep(200);
+
+  // A blank image must be rejected with a clear error and no enabled Apply.
+  await client.evaluate(`(async()=>{
+    const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 320;
+    const ctx = canvas.getContext('2d'); ctx.fillStyle = '#20242b'; ctx.fillRect(0, 0, 320, 320);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    const file = new File([blob], 'blank.png', { type: 'image/png' });
+    const transfer = new DataTransfer(); transfer.items.add(file);
+    const input = document.getElementById('photo-file'); input.files = transfer.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  await client.waitFor("document.getElementById('photo-dialog').open && document.getElementById('photo-error') && !document.getElementById('photo-error').hidden", 30000);
+  const noFaceError = await client.evaluate("document.getElementById('photo-error').textContent");
+  console.log("Photo no-face error:", noFaceError);
+  assert.match(noFaceError, /No face found/);
+  assert.equal(await client.evaluate("document.getElementById('photo-apply-btn').disabled"), true);
+  assert.equal((await stats()).photoDialogOpen, true);
+  assert.equal((await stats()).photoSuggestionReady, false);
+  await client.evaluate("document.getElementById('photo-close').click(); true");
+  await sleep(250);
+  assert.equal((await stats()).photoDialogOpen, false);
+
   await client.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); true");
   await sleep(250);
   assert.equal((await stats()).settingsOpen, false);

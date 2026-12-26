@@ -265,6 +265,42 @@ body.settings-open #stage {
 .sync-label > span { color: #b8cdee; cursor: help; }
 .face-sync button { height: 27px; padding: 0 8px; font-size: 10px; letter-spacing: 0.015em; }
 
+.photo-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(90deg, rgba(44, 95, 190, 0.16), rgba(44, 95, 190, 0.04));
+}
+
+.photo-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.photo-row-copy strong {
+  color: #d4e4ff;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.photo-row-copy span {
+  overflow: hidden;
+  color: #8197b8;
+  font-size: 10px;
+  letter-spacing: 0.025em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#photo-upload-btn { height: 30px; padding: 0 11px; font-size: 11px; }
+
 .settings-scroll {
   flex: 1;
   overflow-y: auto;
@@ -352,6 +388,111 @@ body.settings-open #stage {
 }
 
 body.clean #settings-panel { display: none; }
+
+#photo-dialog {
+  width: min(620px, calc(100vw - 28px));
+  max-height: min(88vh, 760px);
+  padding: 0;
+  color: var(--ink);
+  border: 1px solid rgba(150, 183, 255, 0.28);
+  border-radius: 14px;
+  background: #07101f;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+
+#photo-dialog[open] { display: flex; flex-direction: column; }
+#photo-dialog::backdrop { background: rgba(1, 4, 10, 0.7); backdrop-filter: blur(6px); }
+
+.photo-dialog-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+#photo-title { font-size: 12px; font-weight: 600; letter-spacing: 0.065em; color: #d8e8ff; }
+#photo-close { width: 30px; height: 30px; padding: 0; font-size: 18px; line-height: 1; }
+
+.photo-dialog-body {
+  display: grid;
+  grid-template-columns: minmax(130px, 190px) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  padding: 16px;
+  overflow: auto;
+}
+
+#photo-preview {
+  width: 100%;
+  height: auto;
+  max-height: 330px;
+  object-fit: contain;
+  border: 1px solid rgba(150, 183, 255, 0.17);
+  border-radius: 10px;
+  background: #02050b;
+}
+
+#photo-preview[hidden] { display: none; }
+.photo-info { min-width: 0; }
+.photo-status { padding: 4px 0; color: #b7ccef; font-size: 12px; line-height: 1.5; }
+.photo-status[hidden] { display: none; }
+#photo-result[hidden] { display: none; }
+
+.photo-macro-bars { display: flex; flex-direction: column; gap: 7px; margin-top: 6px; }
+.photo-macro-row {
+  display: grid;
+  grid-template-columns: minmax(72px, 94px) minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 7px;
+  color: #a9bcd9;
+  font-size: 10px;
+}
+
+.photo-macro-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.photo-macro-bar {
+  position: relative;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(129, 164, 225, 0.17);
+}
+
+.photo-macro-bar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: rgba(197, 219, 255, 0.42);
+}
+
+.photo-macro-bar i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 1px;
+  border-radius: 3px;
+  background: #6fc3ff;
+}
+
+.photo-macro-bar i.negative { background: #ff9b85; }
+.photo-macro-value { text-align: right; font-variant-numeric: tabular-nums; color: #d3e4ff; }
+.photo-error { padding: 4px 0; color: #ffb0a6; font-size: 12px; line-height: 1.55; }
+.photo-error[hidden] { display: none; }
+
+.photo-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+}
+
+#photo-choose-btn { height: 32px; }
+#photo-apply-btn { height: 32px; }
 
 #loading, #clean-start {
   position: absolute;
@@ -458,6 +599,11 @@ body.clean:not(.camera-on) #clean-start small.error { color: #ffacac; }
   button { padding: 0 7px; }
   #settings-panel { width: 100vw; }
   body.settings-open #stage { width: 100%; }
+}
+
+@media (max-width: 520px) {
+  .photo-dialog-body { grid-template-columns: 1fr; }
+  #photo-preview { max-height: 240px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
