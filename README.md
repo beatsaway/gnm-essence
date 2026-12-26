@@ -28,7 +28,7 @@ The viewer now has **two independent controls**:
 | `8` | **High ¾** | yaw −28°, elevated 22° |
 | `9` | **Low ¾** | yaw 28°, lowered 14° |
 
-The default is **layout Both · angle 0 Front**. Face/body layouts use the same chosen angle; for example, `4` with `F` set to Face shows the back of the GNM Head, while `1` with Body shows the body's left three-quarter view.
+The default is **layout Both · angle 0 Front**. Face/body layouts use the same chosen angle; for example, `4` with `F` set to Face shows the back of the GNM Head, while `1` with Body shows the body's left three-quarter view. **Face-only** is pulled back **22%** compared with the close-up used inside Both (one shared zoom for every Face-only angle), so the head is less oversized on screen.
 
 ### Minimal header
 
@@ -57,6 +57,15 @@ The controls are the official browser-bundle interactive parameter sets, using t
 - **Pose is not duplicated here:** arm/hand pose and head turns remain driven by mocap, idle or fallback gestures. Values are session-only; a reload returns the mean GNM identity and zero expression offsets.
 
 Head/Body parameter values and counts are available through the debug surface below (`debug.parameters()`, `debug.setParameter(...)`, `debug.resetParameters(...)`).
+
+#### Face sync ≈
+
+The row above the sliders has two best-effort transfer buttons. They **overwrite** the destination values and switch to that tab so you can see what changed:
+
+- **`Body → Head`** — takes the ten **Body Face build** PCs, maps them through a fitted 10×10 matrix into all ten **Head identity** values (Head shape, Teeth, Eyeballs), and copies Body expression offsets into Head expression offsets using the same index/gain mapping as mocap. Head-only expression components are zeroed.
+- **`Head → Body`** — takes the ten **Head identity** values, maps them through the fitted inverse 10×10 matrix into **Body Face build PC 1–10**, and copies Head expression offsets into Body expression offsets. Skeleton, Bone scale, Body build and Hands are not touched.
+
+**This is approximate, not an exact identity transfer.** GNM Head and Body are separate models with different identity bases: Head has 10 identities (5 skin + 3 teeth + 2 eyes), while Body's face subset is 10 Face-build PCs from a different basis. The matrices were fitted offline from matched skin-vertex displacements of both official solvers; the spaces overlap weakly (residuals remain large), so synced faces will be related rather than identical. Body has no Face-build counterpart for Head teeth/eyeballs, so `Body → Head` sets those Head identity components to 0. It is a convenient best-effort starting point — keep adjusting the destination sliders if needed. Values stay session-only; **Reset** clears both models.
 
 ## Open and run
 
@@ -185,6 +194,8 @@ Needs Node 22+ recommended (tested on Node 26; built-in WebSocket) and Chrome or
 - **Skin look**: both meshes switch to vertex-coloured `gnm-skin-look`, both colour attributes exist, palette present; `T` returns to blue;
 - **Settings drawer** via the real header button: 89 sliders = Head 10 identity + 21 expression, Body 42 identity + 16 expression; Head/Body tabs; full-width header stays, canvas yields room, Both remains side-by-side on desktop;
 - Head identity PC 1 moves all 18,437 Head vertices (max ≈ 1.73 cm); Head expression offset moves 6,418 Head vertices; Body identity PC moves 30k+ Body vertices and leaves the separate Head untouched (0 change); Body expression offset moves 30k+ Body vertices; Reset returns all four vectors to zero; Esc closes and S toggles;
+- **Face-only zoom** reports `faceZoom = 1.22` in the Face layout and `1` in Both/Body, with all ten shared angles unchanged;
+- **Face sync buttons**: `Head → Body` maps a known Head test shape to the expected quantized Body Face-build values and Body expression offset and moves 30k+ Body vertices; `Body → Head` maps a known Body Face-build test vector to known non-zero Head identity values and Head expression and moves all 18,437 Head vertices; Reset afterwards returns both to neutral;
 - injected face mocap and injected raised-arm/fist Pose+Hand landmarks move GNMBody and GNM Face (thresholds, not fragile exact counts);
 - direct live-Pose regression guards: `poseLandmarksOf` reads the real `poseResult.landmarks` shape (and wrapped `poseLandmarks`); a screen-right raised-arm probe maps to GNM's left arm (`l_arm_lift > 80`, `l_elbow > 50`) and the occluded opposite arm is not driven;
 - clean **autostart** URL works for OBS-style use;
@@ -202,7 +213,7 @@ Manual real-photo QA (not part of `npm test`, since the photos are not vendored)
 | `src/bodyMotion.js` | GNM Body pose map, idle values and head-driven gesture values (adapted from `gnm_v4`) |
 | `src/body-tracker.js` | MediaPipe Pose + Hand landmarkers and conservative `retargetBody` arm/elbow/finger mapper |
 | `src/gnm-look.js` | procedural Skin-look vertex colours for GNM Body and GNM Head |
-| `src/gnm-params.js` | official GNM Head/Body parameter labels, groups and ranges used by the Settings drawer |
+| `src/gnm-params.js` | official GNM Head/Body parameter labels, groups and ranges, plus the fitted face-sync approximation matrices |
 | `src/config.js`, `src/pose.js`, `src/head-body-driver.js` | semantic expression projection, head-pose smoothing and head→body gesture helpers adapted from local `gnm_v4` |
 | `serve.mjs` | zero-dependency localhost static server (default port 8130) |
 | `start.bat` | Windows one-click server + browser launcher |
@@ -226,6 +237,7 @@ __gnmEssence.setSettingsOpen(true); // Settings button (S); false closes
 __gnmEssence.debug.parameters();     // { head: {identity, expression}, body: {...} }
 __gnmEssence.debug.setParameter("head", "identity", 0, 1.5); // actor, kind, index, value
 __gnmEssence.debug.resetParameters();// all GNM identity/expression values → 0
+__gnmEssence.syncFaceSettings("head"); // Head → Body; "body" = Body → Head (approximate)
 __gnmEssence.setClean(true);
 __gnmEssence.startCamera();
 __gnmEssence.debug.stats();         // shot/layout/look, views, counts, bodyTracked, FPS

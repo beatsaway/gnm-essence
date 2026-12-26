@@ -245,6 +245,44 @@ try {
   const resetValues = await parameterState();
   assert.ok(Object.values(resetValues).every((actor) => [...actor.identity, ...actor.expression].every((value) => value === 0)), "Reset zeroes all GNM identity/expression vectors");
   assert.equal(await client.evaluate("[...document.querySelectorAll('#settings-scroll input')].every((input) => input.value === '0')"), true);
+
+  // Face sync: fitted Head identity ↔ Body Face-build matrices + expression map.
+  await client.evaluate("__gnmEssence.debug.setParameter('head','identity',0,1); __gnmEssence.debug.setParameter('head','identity',2,-0.5); __gnmEssence.debug.setParameter('head','expression',10,1.5); __gnmEssence.debug.snapshot(); true");
+  await sleep(250);
+  await client.evaluate("document.getElementById('sync-head-to-body').click(); true");
+  await sleep(600);
+  let synced = await parameterState();
+  settingsMoved = await settingsMotion();
+  assert.equal((await stats()).settingsTab, "body", "Head → Body switches to the Body tab");
+  assert.deepEqual(synced.head.identity.slice(0, 5), [1, 0, -0.5, 0, 0], "Head → Body keeps the source Head identity");
+  assert.deepEqual(
+    synced.body.identity.slice(24, 34).map((value) => Number(value.toFixed(2))),
+    [-0.75, -0.5, -0.25, -0.45, 0.2, 0.05, 0.2, 0, 0.1, 0.05],
+    "Head identity maps through the fitted matrix into Body Face build",
+  );
+  assert.equal(synced.body.expression[8], 0.75, "Head expression offset maps into Body expression");
+  assert.ok(settingsMoved.body.max > 0.001 && settingsMoved.body.changed > 1000, "Head → Body sync deforms the GNM Body mesh");
+  console.log("Face sync Head → Body:", JSON.stringify({ bodyFace: synced.body.identity.slice(24, 34), bodyExpression: synced.body.expression, motion: settingsMoved.body }));
+
+  await client.evaluate("__gnmEssence.resetParameters(); true");
+  const syncBodyFace = [1.45, 2.8, 2.9, -2.6, -2.95, 2.35, -1.55, -2.75, -2.4, 2.75];
+  await client.evaluate(`(()=>{const values=${JSON.stringify(syncBodyFace)}; values.forEach((value, i) => __gnmEssence.debug.setParameter('body', 'identity', 24 + i, value)); __gnmEssence.debug.setParameter('body', 'expression', 8, 1.5); __gnmEssence.debug.snapshot(); return true;})()`);
+  await sleep(250);
+  await client.evaluate("document.getElementById('sync-body-to-head').click(); true");
+  await sleep(600);
+  synced = await parameterState();
+  settingsMoved = await settingsMotion();
+  assert.equal((await stats()).settingsTab, "head", "Body → Head switches to the Head tab");
+  assert.deepEqual(synced.body.identity.slice(24, 34).map((value) => Number(value.toFixed(2))), syncBodyFace, "Body → Head keeps the source Body Face build");
+  assert.deepEqual(synced.head.identity.map((value) => Number(value.toFixed(2))), [-0.05, -0.05, 0.1, -0.1, -0.3, 0, 0, 0, 0, 0], "Body Face build maps through the fitted matrix into Head identity");
+  assert.equal(synced.head.expression[10], 3, "Body expression maps back into Head expression");
+  assert.ok(settingsMoved.face.max > 0.001 && settingsMoved.face.changed > 1000, "Body → Head sync deforms the GNM Head mesh");
+  console.log("Face sync Body → Head:", JSON.stringify({ headIdentity: synced.head.identity, headExpression10: synced.head.expression[10], motion: settingsMoved.face }));
+
+  await client.evaluate("__gnmEssence.resetParameters(); true");
+  await sleep(200);
+  const afterSyncReset = await parameterState();
+  assert.ok(Object.values(afterSyncReset).every((actor) => [...actor.identity, ...actor.expression].every((value) => value === 0)), "Reset after sync returns to neutral");
   await client.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); true");
   await sleep(250);
   assert.equal((await stats()).settingsOpen, false);
@@ -255,7 +293,7 @@ try {
   await client.evaluate("document.getElementById('settings-close').click(); true");
   await sleep(250);
   assert.equal((await stats()).settingsOpen, false);
-  console.log("Settings reset / Escape / S toggle passed");
+  console.log("Settings reset / face sync / Escape / S toggle passed");
 
   // 2. Start camera with the real button; fake camera makes MediaPipe load locally.
   await client.evaluate("document.getElementById('start-camera').click(); true");
@@ -308,6 +346,7 @@ try {
     assert.equal(s.layout, layout, `F switches layout to ${layout}`);
     assert.equal(s.shot, "0", "layout switching keeps the angle");
     assert.deepEqual(s.views.map((view) => view.name), viewNames, `${layout} layout views`);
+    assert.equal(s.faceZoom, layout === "face" ? 1.22 : 1, `${layout} Face framing zoom`);
     assert.equal(await client.evaluate("document.getElementById('layout-btn').textContent"), buttonText);
     if (layout === "face") await shot("gnm-face-blue.png");
     if (layout === "body") await shot("gnm-body-blue.png");

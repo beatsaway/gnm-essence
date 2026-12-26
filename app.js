@@ -4,12 +4,13 @@ import { gnmExpression } from "./src/config.js";
 import { applyBodyPose, idleValues } from "./src/bodyMotion.js";
 import { BodyTracker, retargetBody } from "./src/body-tracker.js";
 import { LOOK, paintHeadSkin, paintBodySkin } from "./src/gnm-look.js";
-import { PARAM_COUNTS, PARAM_GROUPS, parameterDefinition } from "./src/gnm-params.js";
+import { FACE_SYNC, PARAM_COUNTS, PARAM_GROUPS, parameterDefinition } from "./src/gnm-params.js";
 
 const $ = (selector) => document.querySelector(selector);
 const params = new URLSearchParams(location.search);
 const DEMEANOR = { expressiveness: 0.55, liveliness: 0.4 };
 const HEAD_FROM_BODY = [0, 1, 2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 20];
+const bodyExpressionGain = (index) => (index < 8 ? 0.68 : index < 13 ? 0.50 : 0.58);
 const BG_CYCLE = ["#000000", "#00b140", "transparent", "#081426"];
 const BLUE_DISPLAY = "#1c67ff";
 const SHOTS = {
@@ -101,6 +102,14 @@ headPose.set(state.mirror);
 const FITS = {
   body: { center: new THREE.Vector3(-0.001, 0.854, 0.023), halfW: 0.665, halfD: 0.2, halfH: 0.86 },
   face: { center: new THREE.Vector3(0, 0.296, 0.04), halfW: 0.108, halfD: 0.12, halfH: 0.11 },
+};
+// Face-only is a full-screen close-up; pull it back ~22% so it does not crowd the screen.
+const FACE_ONLY_ZOOM = 1.22;
+const FACE_ONLY_FIT = {
+  center: FITS.face.center,
+  halfW: FITS.face.halfW * FACE_ONLY_ZOOM,
+  halfD: FITS.face.halfD * FACE_ONLY_ZOOM,
+  halfH: FITS.face.halfH * FACE_ONLY_ZOOM,
 };
 
 let nextSolveAt = 0;
@@ -237,8 +246,10 @@ function toggleLook() { setLook(state.look === "skin" ? "blue" : "skin"); }
 function setParameter(actor, kind, index, value) {
   const def = parameterDefinition(actor, kind, index);
   if (!def) return null;
-  const numeric = Math.max(def.min, Math.min(def.max, Number(value)));
-  if (!Number.isFinite(numeric)) return null;
+  const requested = Number(value);
+  if (!Number.isFinite(requested)) return null;
+  const clamped = Math.max(def.min, Math.min(def.max, requested));
+  const numeric = Number((Math.round((clamped - def.min) / def.step) * def.step + def.min).toFixed(4));
   const i = Number(index);
   if (kind === "identity") {
     (actor === "head" ? state.headIdentity : state.bodyIdentity)[i] = numeric;
@@ -282,6 +293,46 @@ function resetParameters(actor = null) {
     if (out) out.textContent = "0.00";
   }
   nextSolveAt = 0;
+}
+
+function mapFaceVector(matrix, values) {
+  return matrix.map((row) => row.reduce((sum, weight, index) => sum + weight * (values[index] || 0), 0));
+}
+
+/**
+ * Best-effort face-settings transfer.
+ *   source "body": Body Face build + Body expression → Head identity + expression
+ *   source "head": Head identity + expression → Body Face build + Body expression
+ * Identity uses the fitted FACE_SYNC matrices (Head teeth/eyes have no Body
+ * counterpart and become zero on the way into Head). Expression uses the same
+ * index/gain map as live mocap. Destination values are overwritten.
+ */
+function syncFaceSettings(source) {
+  if (source !== "body" && source !== "head") return null;
+  const toHead = source === "body";
+  if (toHead) {
+    const headIdentity = mapFaceVector(FACE_SYNC.bodyToHead, state.bodyIdentity.subarray(
+      FACE_SYNC.bodyFaceStart, FACE_SYNC.bodyFaceStart + 10,
+    ));
+    for (let i = 0; i < 10; i++) setParameter("head", "identity", i, headIdentity[i]);
+    for (let i = 0; i < PARAM_COUNTS.head.expression; i++) setParameter("head", "expression", i, 0);
+    for (let i = 0; i < HEAD_FROM_BODY.length; i++) {
+      const value = (state.bodyExpressionBias[i] || 0) / bodyExpressionGain(i);
+      setParameter("head", "expression", HEAD_FROM_BODY[i], value);
+    }
+  } else {
+    const bodyIdentity = mapFaceVector(FACE_SYNC.headToBody, state.headIdentity);
+    for (let i = 0; i < 10; i++) {
+      setParameter("body", "identity", FACE_SYNC.bodyFaceStart + i, bodyIdentity[i]);
+    }
+    for (let i = 0; i < HEAD_FROM_BODY.length; i++) {
+      const value = (state.headExpressionBias[HEAD_FROM_BODY[i]] || 0) * bodyExpressionGain(i);
+      setParameter("body", "expression", i, value);
+    }
+  }
+  nextSolveAt = 0;
+  setSettingsTab(toHead ? "head" : "body");
+  return parameterValues(toHead ? "head" : "body");
 }
 
 function setSettingsTab(actor, scrollToTop = true) {
@@ -539,7 +590,7 @@ function renderFrame() {
       fitCamera(bodyCamera, FITS.body, view.w / view.h, SHOTS[state.shot]);
       renderer.render(scenes.body, bodyCamera);
     } else if (view.name === "face" && models.face) {
-      fitCamera(faceCamera, FITS.face, view.w / view.h, SHOTS[state.shot]);
+      fitCamera(faceCamera, state.layout === "face" ? FACE_ONLY_FIT : FITS.face, view.w / view.h, SHOTS[state.shot]);
       renderer.render(scenes.face, faceCamera);
     }
   }
@@ -657,8 +708,7 @@ function setBodyExpression(phi) {
   const model = models.body;
   if (!model) return;
   for (let i = 0; i < HEAD_FROM_BODY.length; i++) {
-    const gain = i < 8 ? 0.68 : i < 13 ? 0.50 : 0.58;
-    const mocapValue = Math.max(-2, Math.min(2, (phi[HEAD_FROM_BODY[i]] || 0) * gain));
+    const mocapValue = Math.max(-2, Math.min(2, (phi[HEAD_FROM_BODY[i]] || 0) * bodyExpressionGain(i)));
     model.expression[i] = Math.max(-3, Math.min(3, mocapValue + (state.bodyExpressionBias[i] || 0)));
   }
 }
@@ -953,6 +1003,8 @@ function bindUi() {
   $("#settings-btn")?.addEventListener("click", () => setSettingsOpen(!state.settingsOpen));
   $("#settings-close")?.addEventListener("click", () => setSettingsOpen(false));
   $("#settings-reset")?.addEventListener("click", () => resetParameters());
+  $("#sync-body-to-head")?.addEventListener("click", () => syncFaceSettings("body"));
+  $("#sync-head-to-body")?.addEventListener("click", () => syncFaceSettings("head"));
   for (const button of document.querySelectorAll("[data-settings-tab]")) {
     button.addEventListener("click", () => setSettingsTab(button.dataset.settingsTab));
   }
@@ -1077,6 +1129,7 @@ function debugStats() {
     skinPalette: LOOK,
     yaw: SHOTS[state.shot].yaw || 0,
     elevation: SHOTS[state.shot].elevation || 0,
+    faceZoom: state.layout === "face" ? FACE_ONLY_ZOOM : 1,
     expression: Array.from(state.faceEma).map((value) => Math.round(value * 1000) / 1000),
     poseDeg: Array.from(state.poseDeg, (value) => Math.round(value * 100) / 100),
   };
@@ -1106,6 +1159,7 @@ const api = {
   stopCamera,
   setSettingsOpen,
   resetParameters,
+  syncFaceSettings,
   debug: {
     parameters() { return { head: parameterValues("head"), body: parameterValues("body") }; },
     setParameter(actor, kind, index, value) { return setParameter(actor, kind, index, value); },

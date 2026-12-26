@@ -70,6 +70,53 @@ export const PARAM_COUNTS = {
   body: { identity: 42, expression: 16 },
 };
 
+/**
+ * Approximate Head identity ↔ Body Face-build fit.
+ *
+ * The two official models do not share an identity basis: Head uses 10
+ * identities (5 skin + 3 teeth + 2 eyes) while Body's interactive face subset
+ * is 10 "Face build" PCs (Body identity indices 24..33). Offline, we evaluated
+ * both solvers at ±1 for every PC, matched 3,117 sampled Head skin vertices to
+ * nearest Body skin vertices (mean nearest distance 1.2 mm; 12,466 Head skin
+ * and 32,522 Body skin vertices), and solved ridge-regularised least squares
+ * for the best linear one-unit transfer in each direction.
+ *
+ * `headToBody` rows are Body Face-build PCs; columns are Head identity PCs.
+ * `bodyToHead` rows are Head identity PCs; columns are Body Face-build PCs.
+ * Teeth/eyes have no Body Face-build counterpart and map through as zero.
+ * Fit is intentionally conservative: it never changes skeleton, body build or
+ * hand PC values. Residual error on a one-unit shape PC is still substantial
+ * (Head→Body ≈ 97–100%, Body→Head ≈ 98–100% residual of target RMS), because
+ * the spaces barely overlap; it is a best-effort transfer, not an exact match.
+ */
+export const FACE_SYNC = {
+  bodyFaceStart: 24,
+  headToBody: [
+    [-0.8684, 0.3457, -0.2561, -0.1570, -0.2693, 0, 0, 0, 0, 0],
+    [-0.1875, -0.1566, 0.5841, 0.1916, -0.5255, 0, 0, 0, 0, 0],
+    [-0.2461, -0.6762, 0.0285, -0.1159, -0.0693, 0, 0, 0, 0, 0],
+    [-0.2894, -0.1233, 0.3057, 0.0709, 0.6019, 0, 0, 0, 0, 0],
+    [0.1445, 0.3303, -0.1201, 0.3853, 0.2109, 0, 0, 0, 0, 0],
+    [0.1071, 0.1274, 0.1213, -0.6209, -0.0869, 0, 0, 0, 0, 0],
+    [0.0749, 0.1566, -0.2617, -0.0358, -0.3460, 0, 0, 0, 0, 0],
+    [-0.0965, -0.1070, -0.1612, -0.0142, -0.0001, 0, 0, 0, 0, 0],
+    [0.0306, -0.1339, -0.1164, -0.0914, -0.0021, 0, 0, 0, 0, 0],
+    [0.0902, 0.1445, 0.0912, 0.2598, -0.1027, 0, 0, 0, 0, 0],
+  ],
+  bodyToHead: [
+    [-0.0095, -0.0028, -0.0022, -0.0016, 0.0015, -0.0004, 0.0004, -0.0002, 0.0000, 0.0003],
+    [0.0066, -0.0048, -0.0082, -0.0009, 0.0030, 0.0010, 0.0008, -0.0004, -0.0005, 0.0004],
+    [-0.0178, 0.0346, 0.0035, 0.0121, -0.0062, 0.0067, -0.0070, -0.0028, -0.0026, 0.0014],
+    [-0.0134, 0.0139, -0.0069, -0.0021, 0.0159, -0.0248, 0.0009, 0.0004, -0.0025, 0.0059],
+    [-0.0315, -0.0467, -0.0068, 0.0327, 0.0089, -0.0004, -0.0136, 0.0007, -0.0007, -0.0028],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  ],
+};
+
 const BY_KEY = new Map();
 for (const [actor, groups] of Object.entries(PARAM_GROUPS)) {
   for (const group of groups) {

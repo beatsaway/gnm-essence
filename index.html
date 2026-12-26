@@ -52,6 +52,11 @@
           <button type="button" id="settings-close" aria-label="Close settings" title="Close (Esc)">×</button>
         </div>
       </div>
+      <div class="face-sync" role="group" aria-label="Approximate face settings sync">
+        <span class="sync-label">Face sync <span title="The two GNM identity bases differ; this is a best-fit transfer, not an exact match.">≈</span></span>
+        <button type="button" id="sync-body-to-head" title="Overwrite Head identity + expression from Body Face build + expression (approximate best fit)">Body → Head</button>
+        <button type="button" id="sync-head-to-body" title="Overwrite Body Face build + expression from Head identity + expression (approximate best fit)">Head → Body</button>
+      </div>
       <div id="settings-scroll" class="settings-scroll"></div>
     </aside>
 
