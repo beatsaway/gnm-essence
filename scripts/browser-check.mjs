@@ -17,6 +17,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createStaticServer } from "../serve.mjs";
 import { CDP, sleep } from "./cdp.mjs";
+import { poseLandmarksOf, retargetBody } from "../src/body-tracker.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const artifacts = path.join(root, "tests", "artifacts");
@@ -104,6 +105,7 @@ try {
   assert.equal(s.ready, true);
   assert.equal(s.shot, "0");
   assert.equal(s.mode, "both");
+  assert.equal(s.layout, "both");
   assert.equal(s.look, "blue");
   assert.equal(s.cameraOn, false);
   assert.equal(s.trackerReady, false);
@@ -127,6 +129,23 @@ try {
   assert.equal(await client.evaluate("getComputedStyle(document.getElementById('hud')).display !== 'none'"), true);
   await shot("gnm-essence-ui.png");
 
+  // Regression guards for the live Pose -> GNM Body path. MediaPipe Tasks
+  // Vision emits PoseLandmarker results under `landmarks` (not `poseLandmarks`).
+  const sentinel = [{ x: 0.5, y: 0.5, visibility: 1 }];
+  assert.equal(poseLandmarksOf({ landmarks: [sentinel] }), sentinel, "PoseLandmarker `landmarks` result is read");
+  assert.equal(poseLandmarksOf({ poseLandmarks: [sentinel] }), sentinel, "legacy/wrapped poseLandmarks result is read");
+  assert.equal(poseLandmarksOf({ landmarks: [] }), null);
+  const armProbe = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.99 }));
+  armProbe[11] = { x: 0.62, y: 0.42, z: 0, visibility: 0.99 }; // screen-right shoulder
+  armProbe[13] = { x: 0.7, y: 0.3, z: 0, visibility: 0.99 };
+  armProbe[15] = { x: 0.64, y: 0.16, z: 0, visibility: 0.99 };
+  armProbe[23] = { x: 0.58, y: 0.75, z: 0, visibility: 0.99 };
+  for (const i of [12, 14, 16]) armProbe[i].visibility = 0;
+  const armValues = retargetBody(armProbe, []);
+  assert.ok(armValues.l_arm_lift > 80, "screen-right raised pose maps to the GNM left arm");
+  assert.ok(armValues.l_elbow > 50, "screen-right bent pose maps to the GNM left elbow");
+  assert.ok(!("r_arm_lift" in armValues), "an occluded opposite arm is not driven by the visible arm");
+
   // 2. Start camera with the real button; fake camera makes MediaPipe load locally.
   await client.evaluate("document.getElementById('start-camera').click(); true");
   await client.waitFor("__gnmEssence.cameraOn === true", 120000);
@@ -140,40 +159,49 @@ try {
   assert.equal(s.bodyTrackerError, null);
   assert.equal(await client.evaluate("document.body.classList.contains('camera-on')"), true);
 
-  // 3. Clean OBS state. Exercise all ten shots through the actual digit keys.
+  // 3. Clean OBS state. Digits 0–9 are shared camera angles for both meshes.
   await client.evaluate("__gnmEssence.setClean(true); true");
   await client.waitFor("__gnmEssence.clean === true && __gnmEssence.shot === '0'", 5000);
   await sleep(700);
-  assert.equal(await client.evaluate("getComputedStyle(document.getElementById('hud')).display === 'none' && getComputedStyle(document.getElementById('hint')).display === 'none'"), true);
+  assert.equal(await client.evaluate("getComputedStyle(document.getElementById('hud')).display === 'none' && document.getElementById('hint') === null"), true);
+  assert.equal(await client.evaluate("document.getElementById('angle-select').options.length"), 10);
   await shot("gnm-body-face-blue.png");
   console.log("Saved: tests/artifacts/gnm-body-face-blue.png");
-  const expectedViews = {
-    0: ["body", "face"], 1: ["face"], 2: ["body"], 3: ["body"], 4: ["body"],
-    5: ["body"], 6: ["body"], 7: ["body"], 8: ["body"], 9: ["body"],
-  };
   const expectedAngles = {
-    2: [0, 0], 3: [-30, 0], 4: [30, 0], 5: [-80, 0], 6: [80, 0],
-    7: [-28, 22], 8: [28, -14], 9: [150, 8],
+    0: [0, 0], 1: [-30, 0], 2: [-80, 0], 3: [-145, 8], 4: [180, 0],
+    5: [145, 8], 6: [80, 0], 7: [30, 0], 8: [-28, 22], 9: [28, -14],
   };
   for (const id of ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]) {
     await client.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'${id}'})); true`);
-    await sleep(id === "0" ? 300 : 500);
+    await sleep(500);
     s = await stats();
-    assert.equal(s.shot, id, `digit ${id} selects shot ${id}`);
+    assert.equal(s.shot, id, `digit ${id} selects camera angle ${id}`);
+    assert.equal(s.layout, "both", "digits change angle, not layout");
     assert.equal(s.look, "blue");
-    assert.deepEqual(s.views.map((view) => view.name), expectedViews[id], `shot ${id} view layout`);
-    if (Number(id) >= 2) {
-      assert.deepEqual([s.yaw, s.elevation], expectedAngles[id], `shot ${id} body camera angle`);
-      await shot(`gnm-body-shot-${id}.png`);
-    } else if (id === "1") {
-      await shot("gnm-face-blue.png");
-      console.log("Saved: tests/artifacts/gnm-face-blue.png");
-    }
-    if (id === "2") {
-      await shot("gnm-body-blue.png");
-      console.log("Saved: tests/artifacts/gnm-body-blue.png");
-    }
+    assert.deepEqual(s.views.map((view) => view.name), ["body", "face"], "both meshes use the chosen angle");
+    assert.deepEqual([s.yaw, s.elevation], expectedAngles[id], `camera angle ${id}`);
+    await shot(`gnm-angle-${id}.png`);
   }
+
+  // F cycles layout only: Both → Face → Body → Both, keeping the angle.
+  await client.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'0'})); true");
+  await sleep(350);
+  for (const [layout, viewNames, buttonText] of [
+    ["face", ["face"], "Face"],
+    ["body", ["body"], "Body"],
+    ["both", ["body", "face"], "Both"],
+  ]) {
+    await client.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'f'})); true");
+    await sleep(600);
+    s = await stats();
+    assert.equal(s.layout, layout, `F switches layout to ${layout}`);
+    assert.equal(s.shot, "0", "layout switching keeps the angle");
+    assert.deepEqual(s.views.map((view) => view.name), viewNames, `${layout} layout views`);
+    assert.equal(await client.evaluate("document.getElementById('layout-btn').textContent"), buttonText);
+    if (layout === "face") await shot("gnm-face-blue.png");
+    if (layout === "body") await shot("gnm-body-blue.png");
+  }
+  console.log("Layout/F toggle: face, body, both with angle 0");
 
   // 4. Inject the same semantic values live tracking produces and verify both solvers moved.
   await client.evaluate("__gnmEssence.setShot('0'); true");
@@ -198,25 +226,27 @@ try {
   await shot("gnm-body-face-blue-smile.png");
   console.log("Saved: tests/artifacts/gnm-body-face-blue-smile.png");
 
-  await client.evaluate("__gnmEssence.setShot('2'); true");
+  await client.evaluate("__gnmEssence.setLayout('body'); true");
   await sleep(700);
   await shot("gnm-body-blue-smile.png");
-  await client.evaluate("__gnmEssence.setShot('1'); true");
+  await client.evaluate("__gnmEssence.setLayout('face'); true");
   await sleep(700);
   await shot("gnm-face-blue-smile.png");
 
   // 4b. Inject the Pose + Hand landmark path that live body tracking uses.
   // The fake test camera has no human body, so this is the deterministic proof
   // that arm raise, elbow flex and finger curl reach GNMBody's own rig.
-  await client.evaluate("__gnmEssence.setShot('0'); true");
+  await client.evaluate("__gnmEssence.setLayout('both'); true");
   await sleep(500);
   await client.evaluate("__gnmEssence.debug.snapshot(); true");
   const bodyExpression = `(()=>{
     const pose=Array.from({length:33},()=>({x:.5,y:.5,z:0,visibility:.99}));
-    pose[11]={x:.38,y:.42,z:0,visibility:.99}; pose[12]={x:.62,y:.42,z:0,visibility:.99};
-    pose[13]={x:.30,y:.30,z:0,visibility:.99}; pose[14]={x:.70,y:.30,z:0,visibility:.99};
-    pose[15]={x:.36,y:.16,z:0,visibility:.99}; pose[16]={x:.64,y:.16,z:0,visibility:.99};
-    pose[23]={x:.42,y:.75,z:0,visibility:.99}; pose[24]={x:.58,y:.75,z:0,visibility:.99};
+    // Raw/unmirrored webcam conventions: MediaPipe left landmarks (11/13/15)
+    // are screen-right, matching GNM's +X left arm.
+    pose[11]={x:.62,y:.42,z:0,visibility:.99}; pose[12]={x:.38,y:.42,z:0,visibility:.99};
+    pose[13]={x:.70,y:.30,z:0,visibility:.99}; pose[14]={x:.30,y:.30,z:0,visibility:.99};
+    pose[15]={x:.64,y:.16,z:0,visibility:.99}; pose[16]={x:.36,y:.16,z:0,visibility:.99};
+    pose[23]={x:.58,y:.75,z:0,visibility:.99}; pose[24]={x:.42,y:.75,z:0,visibility:.99};
     const hand=(wx)=>Array.from({length:21},(_,i)=>({x:wx+(i%5)*.005,y:.2+(i%3)*.02,z:0}));
     const hands=[{landmarks:hand(.36)},{landmarks:hand(.64)}];
     return JSON.stringify(__gnmEssence.debug.applyBodyLandmarks(pose,hands,12,true));
@@ -239,10 +269,10 @@ try {
   assert.ok(bodyMotion.body.changed > 1000, "many GNM Body vertices move with the tracked arms/hands");
   await shot("gnm-body-face-blue-tracked.png");
   console.log("Saved: tests/artifacts/gnm-body-face-blue-tracked.png");
-  await client.evaluate("__gnmEssence.setShot('2'); true");
+  await client.evaluate("__gnmEssence.setLayout('body'); true");
   await sleep(700);
   await shot("gnm-body-blue-tracked.png");
-  await client.evaluate("__gnmEssence.setShot('0'); true");
+  await client.evaluate("__gnmEssence.setLayout('both'); true");
   await sleep(400);
 
   // 4c. Procedural Skin look: warm skin shading, lips/brows/eye/teeth/tongue
@@ -260,13 +290,13 @@ try {
   assert.equal(s.body.hasColourAttribute, true);
   assert.equal(s.face.hasColourAttribute, true);
   assert.equal(s.skinPalette.skin, "#b77b5e");
-  assert.equal(await client.evaluate("document.getElementById('look-btn').getAttribute('aria-pressed') === 'true' && document.getElementById('look-btn').textContent === 'Blue look'"), true);
+  assert.equal(await client.evaluate("document.getElementById('look-btn').getAttribute('aria-pressed') === 'true' && document.getElementById('look-btn').textContent === 'Blue'"), true);
   await shot("gnm-body-face-skin.png");
   console.log("Saved: tests/artifacts/gnm-body-face-skin.png");
-  await client.evaluate("__gnmEssence.setShot('1'); true");
+  await client.evaluate("__gnmEssence.setLayout('face'); true");
   await sleep(700);
   await shot("gnm-face-skin.png");
-  await client.evaluate("__gnmEssence.setShot('2'); true");
+  await client.evaluate("__gnmEssence.setLayout('body'); true");
   await sleep(700);
   await shot("gnm-body-skin.png");
   await client.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'t'})); true");
@@ -275,7 +305,7 @@ try {
   assert.equal(s.look, "blue", "T toggles back to raw blue");
   assert.equal(s.body.materialName, "gnm-blue-mesh");
   assert.equal(s.face.materialName, "gnm-blue-mesh");
-  await client.evaluate("__gnmEssence.setShot('0'); true");
+  await client.evaluate("__gnmEssence.setLayout('both'); true");
   await sleep(350);
 
   // 5. Portrait layout: body on top, face at the bottom (still clean).
@@ -292,14 +322,15 @@ try {
 
   // 6. OBS-style clean autostart URL: no HUD and no click needed once permitted.
   await client.setViewport(1500, 960, 1);
-  await client.navigate(`${baseUrl}/?view=2&clean=1&autostart=1`, 700);
+  await client.navigate(`${baseUrl}/?view=0&layout=body&clean=1&autostart=1`, 700);
   await waitReady();
   await client.waitFor("__gnmEssence.cameraOn === true", 120000);
   await waitLive();
   await sleep(700);
   s = await stats();
-  console.log("OBS autostart:", JSON.stringify({ shot: s.shot, mode: s.mode, clean: s.clean, cameraOn: s.cameraOn, trackerReady: s.trackerReady, bodyTrackerReady: s.bodyTrackerReady, views: s.views.map((v) => v.name) }));
-  assert.equal(s.shot, "2");
+  console.log("OBS autostart:", JSON.stringify({ shot: s.shot, layout: s.layout, mode: s.mode, clean: s.clean, cameraOn: s.cameraOn, trackerReady: s.trackerReady, bodyTrackerReady: s.bodyTrackerReady, views: s.views.map((v) => v.name) }));
+  assert.equal(s.shot, "0");
+  assert.equal(s.layout, "body");
   assert.equal(s.mode, "body");
   assert.equal(s.look, "blue");
   assert.equal(s.clean, true);

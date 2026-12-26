@@ -1,161 +1,158 @@
-# GNM Essence — GNM Body + Face mocap viewer
+# GNM Essence — GNM Body + GNM Face mocap viewer
 
 A small standalone viewer for recording **GNM Body and GNM Face geometry** with live webcam mocap. The default look is raw blue geometry; an optional **Skin look** procedurally colours skin, lips, brows, eyes, teeth and tongue. Real MediaPipe Pose/Hand tracking drives the arms and hands. It is deliberately just the visual pass: no hair, outfits, photographic skin textures, editor, hair grooming, character library or video generator.
 
-It shows two official Google GNM models side by side or separately:
+**Hosted page:** https://beatsaway.github.io/gnm-essence/
 
-| View | Mesh | Geometry |
+![GNM Essence — blue Body raising tracked arms with blue Face close-up](tests/artifacts/gnm-body-face-blue-tracked.png)
+
+More captures: [Skin look](tests/artifacts/gnm-body-face-skin.png) · [blue Face](tests/artifacts/gnm-face-blue.png) · [tracked arms, body layout](tests/artifacts/gnm-body-blue-tracked.png) · [0–9 angle sheet](tests/artifacts/gnm-shots-0-9.png) · [portrait split](tests/artifacts/gnm-body-face-blue-portrait.png) · [compact header](tests/artifacts/gnm-essence-ui.png)
+
+## Layout and camera angles are separate
+
+The viewer now has **two independent controls**:
+
+- **`F` cycles the layout:** **Both side-by-side → Face only → Body only → Both**.
+- **`0`–`9` chooses the camera angle for every visible model.** The **same angle** is used for GNMBody and GNM Head, so both panels in the Both layout match.
+
+| Key | Shared camera angle | Orbit |
 |---|---|---|
-| **Body** | official GNM Body v4.0 browser model | 37,105 solver vertices · **72,464 triangles** (skin + eyes/teeth/inner geometry), full body, mean identity |
-| **Face** | official GNM Head browser model | 17,821 solver vertices · 18,437 UV vertices · **33,788 rendered triangles** (skin, eyeballs, teeth, tongue), close-up |
-| **Both** | separate Body + Face scenes in one canvas | 60/40 side-by-side in landscape; body-top / face-bottom in portrait |
+| `0` | **Front** | yaw 0°, level |
+| `1` | **Left ¾** | yaw −30° |
+| `2` | **Left profile** | yaw −80° |
+| `3` | **Back-left ¾** | yaw −145°, up 8° |
+| `4` | **Back** | yaw 180° |
+| `5` | **Back-right ¾** | yaw 145°, up 8° |
+| `6` | **Right profile** | yaw 80° |
+| `7` | **Right ¾** | yaw 30° |
+| `8` | **High ¾** | yaw −28°, elevated 22° |
+| `9` | **Low ¾** | yaw 28°, lowered 14° |
 
-The default look is one `MeshStandardMaterial` in royal blue (`#1c67ff`) on a black canvas. There are no image textures on either mesh; the Skin look uses per-vertex colour only.
+The default is **layout Both · angle 0 Front**. Face/body layouts use the same chosen angle; for example, `4` with `F` set to Face shows the back of the GNM Head, while `1` with Body shows the body's left three-quarter view.
 
-![GNM Essence — blue Body raising tracked arms with a blue Face close-up](tests/artifacts/gnm-body-face-blue-tracked.png)
+### Minimal header
 
-More captures: [Skin look](tests/artifacts/gnm-body-face-skin.png) · [face/head mocap](tests/artifacts/gnm-body-face-blue-smile.png) · [blue body](tests/artifacts/gnm-body-blue.png) · [blue face](tests/artifacts/gnm-face-blue.png) · [tracked arms, body pass](tests/artifacts/gnm-body-blue-tracked.png) · [0–9 shot sheet](tests/artifacts/gnm-shots-0-9.png) · [portrait split](tests/artifacts/gnm-body-face-blue-portrait.png) · [normal HUD](tests/artifacts/gnm-essence-ui.png)
+The interface is one thin **44px, full-width** top strip:
 
-## Hosted on GitHub Pages
+- **Angle dropdown** — the ten shared angles `0`–`9`
+- **Layout button** — `Both` / `Face` / `Body`; click it or press `F`
+- **Start camera / Skin / Fullscreen / Hide UI** actions
+- A tiny state dot (hover for its status text; errors show text)
+
+There is **no footer, hint bar or persistent status sentence**. `H` hides even the header for clean recording.
+
+Other keys: **`T`** toggles Blue ↔ Skin · **`G`** fullscreen · **`B`** background · **`H`** hide/show UI. `F` is layout only.
+
+## Open and run
+
+Hosted (HTTPS, camera works):
 
 **https://beatsaway.github.io/gnm-essence/**
 
-The app is pure static files at the repository root; no build step or base-path setting is needed. GitHub Pages serves the repository's `main` branch root. The root `.nojekyll` file keeps the vendor/model assets unchanged. HTTPS is a secure context, so webcam access works on the Pages URL just like localhost.
-
-Hosted clean examples:
-
-```text
-https://beatsaway.github.io/gnm-essence/?view=2&clean=1&autostart=1
-https://beatsaway.github.io/gnm-essence/?view=1&clean=1&autostart=1
-https://beatsaway.github.io/gnm-essence/?view=0&clean=1&autostart=1
-https://beatsaway.github.io/gnm-essence/?view=3&clean=1&autostart=1&look=skin
-```
-
-To enable Pages yourself: repository **Settings → Pages → Build and deployment → Source: Deploy from a branch → Branch: main / (root)**. No GitHub Action is required.
-
-## Run
-
-No install or build step is needed; the small Node server only serves local files.
+Local:
 
 ```powershell
 cd gnm-body-face-essence
 node serve.mjs
+# open http://127.0.0.1:8130/
 ```
 
-Open **http://127.0.0.1:8130/**. Then click **Start camera** and allow webcam access.
+Or double-click `start.bat` (optionally `start.bat 9000`). No install or build step is needed; the tiny Node server only serves local files. Webcam access needs a secure context — `http://127.0.0.1` / `http://localhost` or the HTTPS Pages URL — not `file://`.
 
-On Windows you can also double-click `start.bat` (or `start.bat 9000` for another port). `npm start` is the same server. Webcam access needs a secure context — `http://127.0.0.1` / `http://localhost` or the HTTPS Pages URL — not a `file://` page.
+Click **Start camera** and allow webcam access once. The state dot turns blue when the camera is live. If camera or trackers are unavailable, the dot/text or the clean-start prompt reports the error.
 
-The default page loads with the normal small HUD. The pure OBS view is the same page with a clean URL, below.
-
-## Keys and URL options
-
-| Control | Action |
-|---|---|
-| `0` | **Both** — GNM Body + Face side by side; the default |
-| `1` | **Face** — GNM Head close-up only |
-| `2` | Body only — **Front** |
-| `3` | Body only — **Left ¾** (orbit −30°) |
-| `4` | Body only — **Right ¾** (orbit +30°) |
-| `5` | Body only — **Left profile** (orbit −80°) |
-| `6` | Body only — **Right profile** (orbit +80°) |
-| `7` | Body only — **High ¾** (orbit −28°, elevated 22°) |
-| `8` | Body only — **Low ¾** (orbit +28°, lowered 14°) |
-| `9` | Body only — **Back ¾** (orbit 150°, elevated 8°) |
-| `T` | toggle **Blue mesh ↔ Skin look** |
-| `H` | hide/show HUD and pointer (clean mode) |
-| `F` | fullscreen |
-| `B` | cycle canvas background: black → chroma green `#00b140` → transparent → dark navy |
-| `Start camera` button | request webcam and start face + Pose/Hand mocap |
-
-URL parameters:
+## URL options
 
 | Parameter | Values | Meaning |
 |---|---|---|
-| `view` | `0`–`9` | shot preset: `0` Both (default), `1` Face, `2`–`9` GNMBody camera angles. Legacy `both`/`face`/`body` still map to `0`/`1`/`2` |
-| `look` | `blue` (default), `skin` | raw blue material or the procedural skin-colour look |
-| `clean` | `1` | hide the HUD/cursor and record only the canvas |
-| `autostart` | `1` | try to open the camera automatically after the meshes load; if the browser needs a click, a minimal **Start camera** button remains |
+| `view` | `0`–`9` | shared camera angle (default `0` Front) |
+| `layout` | `both` (default), `face`, `body` | which layout to show |
+| `look` | `blue` (default), `skin` | raw blue material or procedural Skin look |
+| `clean` | `1` | hide header and cursor; show only the canvas (a Start camera button remains until live) |
+| `autostart` | `1` | try to open the camera after loading; may still need one permission click |
 | `bg` | `000000` default, any `rrggbb`, `transparent` | canvas background; e.g. `&bg=00b140` for green |
-| `gestures` | `0` | disable the heuristic head-driven gestures; tracked arms/hands, head rotation and face still follow mocap |
+| `gestures` | `0` | disable heuristic head-driven fallback gestures; tracked arms/hands, head rotation and face still follow mocap |
 | `mirror` | `0` | turn off selfie left/right swap (default on) |
+
+Legacy word URLs still work: `?view=both|face|body` sets the **layout** at angle 0. Numeric `view` is now always the camera angle.
 
 Examples:
 
 ```text
-http://127.0.0.1:8130/?view=0&clean=1&autostart=1
-http://127.0.0.1:8130/?view=1&clean=1&autostart=1
-http://127.0.0.1:8130/?view=2&clean=1&autostart=1
-http://127.0.0.1:8130/?view=3&clean=1&autostart=1
-http://127.0.0.1:8130/?view=5&clean=1&autostart=1
-http://127.0.0.1:8130/?view=0&clean=1&autostart=1&look=skin
-http://127.0.0.1:8130/?view=1&clean=1&autostart=1&look=skin&bg=00b140
-http://127.0.0.1:8130/?view=3&clean=1&autostart=1&bg=transparent
+https://beatsaway.github.io/gnm-essence/?view=0&clean=1&autostart=1
+https://beatsaway.github.io/gnm-essence/?view=1&clean=1&autostart=1
+https://beatsaway.github.io/gnm-essence/?view=2&clean=1&autostart=1&layout=face
+https://beatsaway.github.io/gnm-essence/?view=0&layout=body&clean=1&autostart=1
+https://beatsaway.github.io/gnm-essence/?view=8&layout=both&clean=1&autostart=1
+https://beatsaway.github.io/gnm-essence/?view=3&layout=body&look=skin&clean=1&autostart=1
+https://beatsaway.github.io/gnm-essence/?view=0&layout=both&look=skin&bg=00b140&clean=1&autostart=1
 ```
 
-The clean URL still shows a small centered **Start camera** prompt until the camera starts, so there is always a way to grant permission. Once live, only the mesh remains.
+Local versions use `http://127.0.0.1:8130/` with the same query string.
 
 ## OBS recording
 
-### Option A — OBS Browser Source (clean, direct)
+### Browser Source
 
-1. Run `node serve.mjs` in this folder.
-2. In OBS: **Sources → + → Browser**.
-3. Set the URL to one of the clean URLs above (for example `?view=2&clean=1&autostart=1` for the Body Front shot, or add `&look=skin` for the Skin look).
-4. Set the source size to your recording size, e.g. **1920×1080** or **1080×1920**.
-5. If the camera does not auto-start, right-click the source → **Interact**, click **Start camera**, and allow webcam access. Some OBS/Chromium builds do not expose camera permission to a Browser Source; that is the browser/permission path, not the GNM viewer. Use Option B if your OBS build refuses.
-6. Record the source directly, or use it as the blue motion/control layer in your scene.
+1. Run `node serve.mjs`, or use the hosted Pages URL.
+2. OBS: **Sources → + → Browser**.
+3. Use a clean URL, e.g. `https://beatsaway.github.io/gnm-essence/?view=0&layout=body&clean=1&autostart=1` for a body-front pass, or `...?view=0&layout=face...` for a face close-up. Add `&look=skin` for the coloured look.
+4. Set the source size to your recording size (1920×1080, 1080×1920, etc.).
+5. If the camera does not auto-start, right-click the source → **Interact**, click **Start camera**, and allow access. Some OBS/Chromium builds do not expose camera permission to Browser Sources; in that case use Chrome Window Capture below.
+6. Record the source directly.
 
-### Option B — Chrome window capture (most predictable camera permission)
+### Chrome Window Capture
 
-1. Open e.g. `http://127.0.0.1:8130/?view=2&clean=1` in Chrome.
-2. Click **Start camera**, allow webcam access, and wait for the live status line to show **face tracking · arms/hands tracking** (or the relevant searching/fallback state).
-3. Press `H` if you need to hide UI, `0`–`9` to choose a shot, `T` for Skin/Blue, and `F`/F11 for fullscreen.
-4. In OBS add **Window Capture** → Chrome → crop to the canvas. Default background is pure black, which is easy to key.
+1. Open e.g. `http://127.0.0.1:8130/?view=0&clean=1` in Chrome.
+2. Click **Start camera** and allow access. In the normal UI, hover the small state dot for tracking details.
+3. Press `H` to hide the header, `F` to cycle layout, `0`–`9` for the shared angle, `T` for Skin, `G`/F11 for fullscreen.
+4. In OBS add **Window Capture → Chrome**, crop to the canvas. The default background is pure black.
 
-### ComfyUI use
+### ComfyUI
 
-Record the pass(es) you need as ordinary OBS video:
+Record the layout you need as ordinary OBS video:
 
-- **Body pass** — full-body silhouette, tracked arm raise/elbow flex/hand curls, head/face mocap, GNM Body's own low-detail face, plus fallback gestures for anything not tracked.
-- **Face pass** — dedicated close-up facial expression and head-turn reference.
-- **Both** — one split-screen control clip if you want both signals in one video.
+- **Body** (`layout=body`) — full-body silhouette/mocap, tracked arm raise, elbow flex and hand curls, GNMBody's own low-detail face and fallback gestures.
+- **Face** (`layout=face`) — dedicated GNM Head close-up facial expression/head-turn reference.
+- **Both** (`layout=both`) — body and face side by side (landscape) or body-top/face-below (portrait), both using the same camera angle.
 
-Use the recording as the geometry/motion control clip in your ComfyUI workflow. This app only makes the blue control footage; it does not run ComfyUI, generate images/video, or export a composited result.
+Use the recording as the geometry/motion control clip in your ComfyUI workflow. This app only makes the mocap footage; it does not run ComfyUI, generate images/video, or export a composited result.
 
-For a **black-background** pass the blue silhouette can be used as a luma/matte key; `&bg=00b140` is there for a chroma route. `&bg=transparent` makes the page/canvas transparent for OBS Browser Source compositing; Window Capture cannot carry alpha. Black is the safest default for ComfyUI control-video/edge/depth-style preprocessing.
+Black background is the safest default for control/matte preprocessing. `&bg=00b140` gives chroma green; `&bg=transparent` makes the canvas transparent for OBS Browser Source compositing (Window Capture cannot carry alpha).
 
 ## What is driving the meshes
 
-- **MediaPipe Face, Pose and Hand landmarkers** run locally (WASM + all three `.task` models are in `assets/mediapipe`; no CDN at runtime). Face Landmarker produces 52 ARKit-style blendshape scores and a facial transformation matrix. Pose Landmarker Lite produces 33 body landmarks. Hand Landmarker produces up to two hands × 21 landmarks.
-- **Expression**: the blendshapes are converted to the official GNM **21-D expression vector** using the same semantic projection as the working GNM Studio v4 path. GNM Head evaluates its own 17,821-vertex skin/eyes/teeth/tongue. GNM Body receives its official **16 named expression controls** from the same vector.
-- **Head pose**: the facial transformation matrix gives pitch/yaw/roll. GNM Head's neck/head joints follow it; GNM Body's own neck/head joints follow it too.
-- **Real body/arm/hand tracking**: Pose Landmarker's shoulder, elbow and wrist landmarks drive GNM Body's left/right **arm raise** and **elbow flex**; Hand Landmarker's finger joints drive left/right **finger curl / open-close grip** on the official GNM finger bones. When Pose/Hand landmarks are present, these tracked arm/hand values **override** the idle and head-driven gesture values for those parts. Face Landmarker remains the authority for face expressions and head rotation.
-- **Fallback, not the only body animation**: if Pose misses the body or a hand is out of frame, the old GNM Studio v4 presenter idle + face/head-driven gesture offsets fill the missing parts (smiling opens posture, talk moves hands, head turns lean the torso). The HUD status line tells you whether it is currently `arms/hands tracking`, `arms/hands searching`, or fallback-driven. `gestures=0` disables only the heuristic fallback gestures.
-- **Not all body joints are tracked**: arm raise, elbow flex and finger curl are driven from Pose/Hand landmarks. Arm-forward stays at the neutral GNM value (no tuned depth signal yet); torso twist/bend, forearm twist, hips and legs remain idle/head-driven only. Pose is a conservative upper-body mapper, not a full skeleton solve. See Limitations.
-- **Identity**: both models use the zero / mean GNM identity. There are no identity sliders in this raw viewer.
-- **Refresh**: both solvers are evaluated at up to ~30 Hz; drawing follows the browser display refresh. Pose/Hand detection runs on each new webcam frame while the body trackers are loading/ready. Solver time measured in Node was about 10 ms for GNM Body and 4 ms for GNM Head per solve; actual FPS depends on GPU, MediaPipe delegates and screen size. Headless SwiftShader is much slower than a real GPU and is not a performance benchmark.
+- **MediaPipe Face, Pose and Hand landmarkers** run locally (WASM + `face_landmarker.task`, `pose_landmarker_lite.task`, `hand_landmarker.task` in `assets/mediapipe`; no CDN at runtime). Face gives 52 ARKit-style blendshapes + a facial transformation matrix; Pose Lite gives 33 body landmarks; Hand gives up to two hands × 21 landmarks.
+- **Expression:** blendshapes become the official GNM **21-D expression vector**. GNM Head evaluates its own skin/eyes/teeth/tongue; GNMBody receives its official **16 named expression controls** from the same vector.
+- **Head pose:** the facial transformation matrix gives pitch/yaw/roll; both GNM models' own neck/head joints follow it.
+- **Real body/arm/hand tracking:** Pose Landmarker's shoulder/elbow/wrist landmarks drive GNMBody's **arm raise** and **elbow flex**; Hand Landmarker drives **left/right finger curl / open-close grip**. When Pose/Hand landmarks are present, these tracked values **override** idle and heuristic head-driven gesture values for those parts. Face Landmarker remains the authority for expressions and head rotation.
+- **Live Pose result reading:** Tasks Vision's PoseLandmarker returns its result under `poseResult.landmarks` (not `poseLandmarks`; some wrappers/older builds use the latter). `poseLandmarksOf()` reads both. The retarget pairs screen-right pose landmarks (MediaPipe indices 11/13/15) with GNM's left arm (+X), and uses the wrist's screen side for HandLandmarker, so arm raise and finger grip land on the same visible arm.
+- **Fallback:** if Pose misses the body or a hand leaves the frame, GNM Studio v4's presenter idle and face/head-driven gesture offsets fill the missing parts. The header dot's tooltip reports `arms/hands tracking`, `arms/hands searching`, etc. `gestures=0` disables only the heuristic fallback.
+- **Not all body joints are tracked:** arm raise, elbow flex and finger curl come from Pose/Hand. Arm-forward stays at the neutral GNM value; torso twist/bend, forearm twist, hips and legs are not driven by body landmarks. See Limitations.
+- **Identity:** both models use the zero / mean GNM identity; no identity controls here.
+- **Refresh:** both solvers are evaluated at up to ~30 Hz; drawing follows display refresh. Pose/Hand detection runs on each new webcam frame once loaded. Actual FPS depends on GPU, MediaPipe delegates, screen size and browser. Headless SwiftShader is slower than a real GPU and is not a performance benchmark.
 
 ### Looks
 
 - **Blue** (default) — one royal-blue `MeshStandardMaterial` (`#1c67ff`) over the whole mesh, no textures. This is the clean control pass for OBS/ComfyUI.
 - **Skin** — `look=skin` or `T`. This is a **procedural vertex-colour look, not a photographic skin texture**. GNM Head gets warm skin shading, rose lips, brow/socket shading, brown irises, off-white sclera and teeth, and a pink tongue. GNMBody uses the same face-colour formulas on its own head plus the official inner-region palette for sclera/iris/pupil/teeth/gums/tongue. There are no hair strands, eyebrows as hair, pores or photo textures, and no colour picker yet.
-- **Both looks use the same geometry and mocap**; only the material palette and lighting change. Blue remains the default on every reload.
+- Both looks use the same geometry and mocap; only the material palette and lighting change. Blue remains the default on every reload.
 
-### What is deliberately absent
+### Deliberately absent
 
-No skin texture, hair groom, eyebrows/lashes, clothes, accessories, background scene, character identity, face-builder controls, import/export, or video generation. GNM Body's internal eyes/teeth etc. are present but all share the same blue material. This is the raw blue mesh pass for recording.
+No hair groom, clothes, accessories, background scene, character identity builder, face-builder controls, import/export or video generation. GNMBody's internal eyes/teeth etc. are present; its whole mesh is blue by default. The Skin look is vertex colour only.
 
 ## Limitations
 
-- **This is upper-body landmark tracking, not a full-body mocap solver.** It tracks face/head, arm raise, elbow flex and finger curl/open-close from MediaPipe Face + Pose Lite + Hand. It does **not** track legs, hips, torso twist/bend, forearm twist, or arm-forward depth; those stay idle/fallback. The landmark→GNM control calibration is conservative and was tested with synthetic raised-arm/fist landmarks, not tuned against a large set of real users. Keep arms within moderate ranges.
-- **Skin look is procedural, not photoreal texture.** It is built from per-vertex colours and fixed palette values (warm skin, rose lips, brown iris, off-white teeth, pink tongue). It has no pores/fine skin detail, hair eyebrows or selectable skin/eye tones, and GNMBody still uses its own simpler inner-region colours. Use Blue if you want the neutral control pass.
-- **Mean GNM identity** for both Body and Face. It is not the 3DGEN or RGNM bridge character and has no identity/ethnicity controls here.
-- **Headless test camera is not a human.** Automated tests verify the camera, local Face + Pose + Hand model loads, mode switching, exact solver counts, expression/head motion from injected ARKit-style values, and real arm/grip movement from injected 33-point pose + 21-point hand landmarks through the same `retargetBody` → GNMBody pipeline. A real-person webcam test is still the right final check; it was not available in this environment.
-- **GNM Body preview limitations carry over**: simplified browser subsets (42 identity dims / 16 expression dims), no trained pose correctives for extreme bends, and GNM Body's own face is lower-detail than the standalone GNM Head model. Extreme tracked arm raises can self-intersect or pinch near wrists; that is why the **Face** pass uses the standalone GNM Head for close-up reference. Keep arm poses moderate.
-- **Body and Face in BOTH are two separate meshes**, both driven from the same face mocap; Body additionally receives Pose/Hand tracking. They are not stitched into one character, and they use different GNM browser models/identities.
-- **No export or recording inside the app.** Use OBS, screen recorder, or browser capture.
-- The viewer is designed for localhost and a current Chrome/Edge. Safari/Firefox are not validated.
+- **Upper-body landmark tracking, not a full-body mocap solver.** Tracks face/head, arm raise, elbow flex and finger curl/open-close from MediaPipe Face + Pose Lite + Hand. It does **not** track legs, hips, torso twist/bend, forearm twist or arm-forward depth; those stay idle/fallback. Calibration was tested with synthetic raised-arm/fist landmarks and has not been tuned against a large real-user set. Keep arms within moderate ranges.
+- **If arms/hands still don't move:** The earlier live bug is fixed — our PoseLandmarker result reader was looking for `poseLandmarks` while this Tasks Vision version returns `landmarks`, so live pose was always null and only fallback gestures moved the Body. A direct regression test now guards this. If it still seems unresponsive: keep shoulders, elbows and both hands inside the webcam frame (Pose needs shoulder→elbow→wrist visible; Hand needs the hand visible), try the Body layout at angle `0`, use good front lighting and a clear background, and hover the small header status dot to see whether arms/hands are `tracking` or `searching`. Hands raised above the top of the frame or behind the head will not be mapped to arms; keep them visible. The Pose and Hand `.task` models are local assets on the hosted repo.
+- **Skin look is procedural, not photoreal texture.** Per-vertex colours and fixed palette values: warm skin, rose lips, brown iris, off-white teeth, pink tongue. No pores, fine skin detail, hair eyebrows or selectable skin/eye tones; GNMBody's inner colours are simpler than the standalone Head's. Use Blue for a neutral control pass.
+- **Mean GNM identity** for both Body and Face; not the 3DGEN/RGNM bridge and no identity/ethnicity controls.
+- **Headless test camera is not a human.** Tests verify camera, local Face + Pose + Hand model loads, all ten angles, layout cycling, exact solver counts, expression/head motion from injected ARKit values, and arm/grip movement from injected 33-point pose + 21-point hand landmarks through the same `retargetBody` → GNMBody path. Real-person webcam quality still needs user testing.
+- **GNM Body preview limits carry over:** browser subsets (42 identity dims / 16 expression dims), no trained pose correctives for extreme bends, and its own face is lower-detail than standalone GNM Head. Extreme tracked arm raises can self-intersect/pinch near wrists; keep arm poses moderate.
+- **Body and Face in Both are separate meshes**, both driven by the same face mocap, with Body also receiving Pose/Hand tracking. They are not stitched into one character.
+- **No export/recording inside the app.** Use OBS, a screen recorder, or browser capture.
+- Designed for localhost or GitHub Pages HTTPS in current Chrome/Edge; Safari/Firefox are not validated.
 
 ## Test
 
@@ -163,52 +160,54 @@ No skin texture, hair groom, eyebrows/lashes, clothes, accessories, background s
 npm test
 ```
 
-Needs Node with a built-in WebSocket (Node 22+ recommended; tested on Node 26) and installed Chrome or Edge. Set `CHROME_EXE` if your browser is elsewhere. The check starts the local server itself, launches headless Chrome with a fake webcam, and asserts:
+Needs Node 22+ recommended (tested on Node 26; built-in WebSocket) and Chrome or Edge. Set `CHROME_EXE` if needed. The check starts its own local server, launches headless Chrome with a fake webcam, and asserts:
 
-- initial interactive HUD state; full GNM Body **37,105 vertices / 72,464 triangles** and GNM Face **17,821 / 18,437 UV / 33,788 triangles**;
-- one blue mesh per scene, material `#1c67ff` (`MeshStandardMaterial`) with no texture map;
-- real **Start camera** button → local MediaPipe wasm + Face/Pose/Hand models → all trackers ready;
-- **all ten shots via the actual `0`–`9` key events** in clean mode: `0` Both, `1` Face, and `2`–`9` Body-only with the Front, Left/Right ¾, Left/Right profile, High ¾, Low ¾ and Back ¾ camera angles — layouts and angles are asserted;
-- **Skin look** via `look=skin`/`T`: both meshes switch to vertex-coloured `gnm-skin-look`, both colour attributes exist, the palette is present, and `T` switches back to blue; screenshots include open-mouth Skin Face colours (lips/teeth/tongue/iris);
-- injected face mocap: the last run moved 30,629 body vertices (max ≈ 15.6 cm through fallback/head-driven gesture) and all 18,437 face UV vertices (max ≈ 5.9 cm), with pose `[4, 18, 3]` and expression max ≈ 2.81;
-- injected 33-point raised-arm pose + fist hand landmarks through `retargetBody`: both `arm_lift` = 92, both `elbow` ≈ 61.9°, both `grip` = 76, and the GNM Body moved 30,450 vertices by up to ≈ 78.0 cm. The check asserts thresholds, not these exact run-to-run numbers;
+- initial clean HUD state and compact header: 10-option angle select, no footer hint;
+- full GNM Body **37,105 vertices / 72,464 triangles**, GNM Face **17,821 / 18,437 UV / 33,788 triangles**; blue material `#1c67ff`, no texture map, plus Skin colour buffers;
+- real **Start camera** → local MediaPipe Face + Pose + Hand models all ready;
+- all **ten angle keys `0`–`9`** via actual key events: both panels use the chosen yaw/elevation and Both layout remains unchanged;
+- **`F` cycles layout** Both → Face → Body → Both while keeping angle 0, and the layout button text tracks it;
+- **Skin look**: both meshes switch to vertex-coloured `gnm-skin-look`, both colour attributes exist, palette present; `T` returns to blue;
+- injected face mocap and injected raised-arm/fist Pose+Hand landmarks move GNMBody and GNM Face (thresholds, not fragile exact counts);
+- direct live-Pose regression guards: `poseLandmarksOf` reads the real `poseResult.landmarks` shape (and wrapped `poseLandmarks`); a screen-right raised-arm probe maps to GNM's left arm (`l_arm_lift > 80`, `l_elbow > 50`) and the occluded opposite arm is not driven;
 - clean **autostart** URL works for OBS-style use;
-- portrait **Both** becomes body-top / face-bottom (800×1340 test).
+- portrait Both becomes body-top / face-bottom (800×1340 test).
 
-It writes the screenshots in `tests/artifacts/` (including [tracked arms](tests/artifacts/gnm-body-face-blue-tracked.png)). The fake camera is a test pattern, so the injected expression + pose/hand landmark checks are what prove the solver path; live app frames use the same downstream `applyMocapValues`, `retargetBody`, and GNMBody solve functions.
+The check writes the screenshots in `tests/artifacts/`, the [0–9 angle sheet](tests/artifacts/gnm-shots-0-9.png), [Skin look](tests/artifacts/gnm-body-face-skin.png), and [tracked arms](tests/artifacts/gnm-body-face-blue-tracked.png). The fake camera is a test pattern; injected expression + Pose/Hand landmarks are what prove the solver path. Live app frames use the same downstream `applyMocapValues`, `retargetBody`, and GNMBody solve functions.
+
+Manual real-photo QA (not part of `npm test`, since the photos are not vendored): two public hands-raised photos were run through the actual local Pose + Hand models. Both returned 33 landmarks; the webcam-style upper-body photo returned one Hand. Its raised hand mapped to `l_arm_lift ≈ 52.5`, `l_elbow ≈ 105`, while the hiker with both arms up mapped both to `arm_lift = 92`. This confirms live Pose results are now being read and drive the Body rather than being silently dropped.
 
 ## Files and provenance
 
 | Path | Purpose |
 |---|---|
-| `app.js` | renderer, both GNM mesh builders, camera/mocap loop, UI and debug API |
+| `app.js` | renderer, GNM mesh builders, camera/mocap loop, shared angle/layout, Skin look and debug API |
 | `src/bodyMotion.js` | GNM Body pose map, idle values and head-driven gesture values (adapted from `gnm_v4`) |
-| `src/body-tracker.js` | MediaPipe Pose + Hand landmarkers and the conservative `retargetBody` arm/elbow/finger mapper |
-| `src/gnm-look.js` | procedural Skin-look vertex colours for GNM Body and GNM Head (skin, lips/brows, eyes, teeth, tongue) |
+| `src/body-tracker.js` | MediaPipe Pose + Hand landmarkers and conservative `retargetBody` arm/elbow/finger mapper |
+| `src/gnm-look.js` | procedural Skin-look vertex colours for GNM Body and GNM Head |
 | `src/config.js`, `src/pose.js`, `src/head-body-driver.js` | semantic expression projection, head-pose smoothing and head→body gesture helpers adapted from local `gnm_v4` |
 | `serve.mjs` | zero-dependency localhost static server (default port 8130) |
 | `start.bat` | Windows one-click server + browser launcher |
 | `scripts/browser-check.mjs`, `scripts/cdp.mjs` | dependency-free headless integration test |
-| `tests/artifacts/` | generated screenshots from the browser check |
-| `assets/models/body/` | official GNM Body v4.0 browser data + `GNMBodySolver` + Apache-2.0 licence text |
+| `tests/artifacts/` | generated screenshots and the 0–9 shared-angle sheet |
+| `assets/models/body/` | official GNM Body v4.0 browser data + `GNMBodySolver` + Apache-2.0 licence |
 | `assets/models/head/` | official GNM Head v4 browser data + `GNMSec5Demo` |
 | `assets/vendor/three.min.js` | Three.js r134 (MIT; licence alongside) |
-| `assets/mediapipe/` | MediaPipe Tasks Vision 0.10.18 bundle/WASM + local `face_landmarker.task`, `pose_landmarker_lite.task`, `hand_landmarker.task` (Apache-2.0), for offline use |
+| `assets/mediapipe/` | MediaPipe Tasks Vision 0.10.18 bundle/WASM + local `face_landmarker.task`, `pose_landmarker_lite.task`, `hand_landmarker.task` (Apache-2.0) |
 
-Source references for the GNM assets are in `assets/models/body/README.md` and `assets/models/head/README.md`; see [NOTICE.md](NOTICE.md) for licences. The mocap/expression helpers were taken from the working local `gnm_v4` project; the procedural Skin palette adapts the local `3DGEN_RGNM` GNM Head paint. Nothing in this folder loads network scripts at runtime.
+Source notes are in `assets/models/body/README.md`, `assets/models/head/README.md` and [NOTICE.md](NOTICE.md). Mocap/expression helpers were adapted from the local `gnm_v4` project; the Skin palette adapts the local `3DGEN_RGNM` GNM Head paint. Nothing in this folder loads network scripts at runtime.
 
 ## Quick debug surface
 
-`window.__gnmEssence` exists for recordings/tests:
-
 ```js
-__gnmEssence.setShot("3");          // 0–9: 0 Both, 1 Face, 2–9 Body camera angles
+__gnmEssence.setShot("3");          // shared camera angle 0–9
+__gnmEssence.setLayout("body");     // both | face | body (F cycles)
+__gnmEssence.cycleLayout();
 __gnmEssence.setLook("skin");       // blue | skin (T)
-__gnmEssence.setMode("body");       // legacy alias: both→0, face→1, body→2
 __gnmEssence.setClean(true);
 __gnmEssence.startCamera();
-__gnmEssence.debug.stats();         // counts, viewports, FPS, expressions, bodyTracked
-__gnmEssence.debug.applyMocap({     // test/pose a live mocap vector for N seconds
+__gnmEssence.debug.stats();         // shot/layout/look, views, counts, bodyTracked, FPS
+__gnmEssence.debug.applyMocap({     // deterministic face/head vector for N seconds
   jawOpen: 0.65, mouthSmileLeft: 0.85, mouthSmileRight: 0.85,
 }, [4, 18, 3], 8, true);
 __gnmEssence.debug.applyBodyLandmarks(poseLandmarks33, handResults, 8, true);
@@ -216,4 +215,4 @@ __gnmEssence.debug.snapshot();
 __gnmEssence.debug.motion();        // max / changed vertex counts vs snapshot
 ```
 
-`debug.applyMocap` and `debug.applyBodyLandmarks` only exist for deterministic inspection; real camera frames use the same downstream `applyMocapValues`, Pose/Hand detection and `retargetBody` functions.
+`debug.applyMocap` and `debug.applyBodyLandmarks` exist for deterministic inspection; real camera frames use the same downstream functions. `setMode("body")` remains a legacy alias for the layout.

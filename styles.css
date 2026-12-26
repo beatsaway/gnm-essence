@@ -3,10 +3,9 @@
   --bg: #000000;
   --ink: #eaf2ff;
   --muted: #8a9bb5;
-  --line: rgba(150, 183, 255, 0.22);
-  --panel: rgba(7, 12, 23, 0.74);
-  --blue: #3e8cff;
+  --line: rgba(150, 183, 255, 0.2);
   --blue-bright: #9cc4ff;
+  --active: linear-gradient(180deg, rgba(70, 132, 255, 0.48), rgba(35, 79, 173, 0.32));
 }
 
 * { box-sizing: border-box; }
@@ -25,19 +24,13 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-body.bg-transparent {
-  background: transparent;
-}
+body.bg-transparent, body.bg-transparent #app { background: transparent; }
 
 #app {
   position: relative;
   width: 100%;
   height: 100%;
   background: var(--bg);
-}
-
-body.bg-transparent #app {
-  background: transparent;
 }
 
 #stage {
@@ -49,23 +42,24 @@ body.bg-transparent #app {
   outline: none;
 }
 
+/* Thin, edge-to-edge control strip. Only the essentials live here. */
 #hud {
   position: absolute;
   z-index: 5;
-  top: 18px;
-  left: 20px;
-  right: 20px;
+  top: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
+  height: 44px;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 14px 20px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--panel);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(12px);
+  gap: 10px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(5, 9, 18, 0.78);
+  backdrop-filter: blur(10px);
   pointer-events: none;
+  white-space: nowrap;
 }
 
 #hud button { pointer-events: auto; }
@@ -73,22 +67,22 @@ body.bg-transparent #app {
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 190px;
+  gap: 7px;
+  flex: 0 0 auto;
 }
 
 .brand-mark {
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: radial-gradient(circle at 38% 32%, #d8e8ff, #3f8dff 46%, #0a2c92 74%, transparent 76%);
-  box-shadow: 0 0 18px rgba(62, 140, 255, 0.65);
+  box-shadow: 0 0 14px rgba(62, 140, 255, 0.6);
   flex: 0 0 auto;
 }
 
 .brand strong {
   display: block;
-  font-size: 17px;
+  font-size: 13px;
   line-height: 1;
   letter-spacing: 0.13em;
   font-weight: 650;
@@ -100,36 +94,26 @@ body.bg-transparent #app {
   font-weight: 350;
 }
 
-.brand small {
-  display: block;
-  margin-top: 6px;
-  color: var(--muted);
-  font-size: 9px;
-  letter-spacing: 0.17em;
-  white-space: nowrap;
-}
-
 .modes {
   display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.26);
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
 }
 
 button {
   appearance: none;
-  border: 1px solid rgba(157, 188, 255, 0.22);
-  border-radius: 8px;
-  padding: 8px 12px;
+  height: 30px;
+  border: 1px solid rgba(157, 188, 255, 0.18);
+  border-radius: 7px;
+  padding: 0 10px;
   color: var(--ink);
-  background: rgba(100, 141, 210, 0.09);
+  background: rgba(100, 141, 210, 0.08);
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 550;
-  letter-spacing: 0.045em;
+  letter-spacing: 0.035em;
+  white-space: nowrap;
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
@@ -139,75 +123,72 @@ button:hover {
   background: rgba(80, 132, 228, 0.2);
 }
 
-button:focus-visible {
-  outline: 2px solid var(--blue-bright);
-  outline-offset: 2px;
-}
+button:focus-visible { outline: 2px solid var(--blue-bright); outline-offset: 2px; }
 
-.modes button {
-  border-color: transparent;
-  background: transparent;
-  padding: 6px 13px;
-  min-width: 64px;
-  color: #a9b9d3;
-}
-
-.modes button[aria-pressed="true"] {
+button[aria-pressed="true"],
+#layout-btn {
   color: #f4f8ff;
-  border-color: rgba(129, 176, 255, 0.55);
-  background: linear-gradient(180deg, rgba(70, 132, 255, 0.48), rgba(35, 79, 173, 0.32));
-  box-shadow: inset 0 0 16px rgba(99, 156, 255, 0.15);
+  border-color: rgba(129, 176, 255, 0.5);
+  background: var(--active);
 }
 
 .modes select {
-  appearance: auto;
-  height: 31px;
-  max-width: 172px;
-  padding: 0 7px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  color: #a9b9d3;
-  background: transparent;
+  height: 30px;
+  min-width: 130px;
+  max-width: 185px;
+  padding: 0 6px 0 8px;
+  border: 1px solid rgba(157, 188, 255, 0.22);
+  border-radius: 7px;
+  color: #cfdef7;
+  background: rgba(100, 141, 210, 0.1);
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 550;
   letter-spacing: 0.02em;
   cursor: pointer;
 }
 
-.modes select.active {
-  color: #f4f8ff;
-  border-color: rgba(129, 176, 255, 0.55);
-  background: linear-gradient(180deg, rgba(70, 132, 255, 0.48), rgba(35, 79, 173, 0.32));
-}
-
+.modes select:hover { border-color: rgba(157, 188, 255, 0.6); }
 .modes select:focus-visible { outline: 2px solid var(--blue-bright); outline-offset: 2px; }
-
-button[aria-pressed="true"] {
-  color: #f4f8ff;
-  border-color: rgba(129, 176, 255, 0.55);
-  background: linear-gradient(180deg, rgba(70, 132, 255, 0.48), rgba(35, 79, 173, 0.32));
-}
 
 .actions {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin-left: auto;
-  flex-wrap: wrap;
   justify-content: flex-end;
+  gap: 6px;
+  margin-left: auto;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
+/* A tiny state dot; only errors reveal words. Hover/tooltip has the detail. */
 #status {
-  color: var(--muted);
-  font-size: 11px;
-  letter-spacing: 0.05em;
-  margin-right: 4px;
-  white-space: nowrap;
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  margin: 0 2px 0 4px;
+  border-radius: 50%;
+  overflow: hidden;
+  color: transparent;
+  font-size: 0;
+  background: #40516e;
 }
 
-#status.live { color: #b8d5ff; }
-#status.error { color: #ffacac; }
+#status.live { background: #6bc8ff; box-shadow: 0 0 10px rgba(70, 160, 255, 0.8); }
+#status.error {
+  width: auto;
+  height: auto;
+  flex: 0 1 auto;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: #ffacac;
+  white-space: nowrap;
+  max-width: 260px;
+}
 
 button.primary {
   color: #031127;
@@ -219,43 +200,6 @@ button.primary {
 button.primary:hover { background: linear-gradient(180deg, #c0daff, #65a1ff); }
 
 body.camera-on #start-camera { display: none; }
-
-#hint {
-  position: absolute;
-  z-index: 4;
-  bottom: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 5px 15px;
-  padding: 7px 14px;
-  border-radius: 999px;
-  border: 1px solid rgba(126, 164, 239, 0.13);
-  background: rgba(4, 8, 17, 0.55);
-  color: #8796ad;
-  font-size: 10px;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-  pointer-events: none;
-  backdrop-filter: blur(8px);
-}
-
-#hint b {
-  display: inline-block;
-  margin-right: 3px;
-  padding: 1px 5px;
-  border: 1px solid rgba(132, 169, 239, 0.27);
-  border-radius: 4px;
-  color: #c5d8f8;
-  font-size: 9px;
-  font-weight: 600;
-}
-
-#hint .fps { color: #5d79a8; min-width: 42px; text-align: right; }
-
-#hint .view-name { color: #b8d5ff; font-weight: 600; letter-spacing: 0.025em; }
 
 #loading, #clean-start {
   position: absolute;
@@ -269,9 +213,7 @@ body.camera-on #start-camera { display: none; }
 
 body.loading #loading { display: flex; }
 
-#loading {
-  background: rgba(0, 0, 0, 0.8);
-}
+#loading { background: rgba(0, 0, 0, 0.8); }
 
 .loading-card { text-align: center; max-width: min(90vw, 560px); }
 
@@ -297,10 +239,8 @@ body.loading #loading { display: flex; }
 }
 
 body.camera-on.clean #loading { display: none; }
-
-body.clean #hud, body.clean #hint { display: none; }
+body.clean #hud { display: none; }
 body.clean { cursor: none; }
-
 body.loading #clean-start { display: none !important; }
 
 body.clean:not(.camera-on) #clean-start {
@@ -327,6 +267,7 @@ body.clean:not(.camera-on) #clean-start button,
 body.clean:not(.camera-on) #clean-start small { pointer-events: auto; }
 
 #clean-start button {
+  height: auto;
   padding: 14px 30px;
   border-color: rgba(155, 193, 255, 0.7);
   border-radius: 999px;
@@ -358,12 +299,11 @@ body.clean:not(.camera-on) #clean-start small.error { color: #ffacac; }
   pointer-events: none;
 }
 
-@media (max-width: 900px) {
-  #hud { top: 10px; left: 10px; right: 10px; gap: 10px; padding: 10px; }
-  .brand { min-width: 0; }
-  .actions { margin-left: 0; }
-  #status { width: 100%; order: 4; margin: 0; }
-  #hint { display: none; }
+@media (max-width: 760px) {
+  #hud { gap: 6px; padding: 0 8px; }
+  .brand strong { display: none; }
+  .modes select { min-width: 105px; max-width: 135px; }
+  button { padding: 0 7px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

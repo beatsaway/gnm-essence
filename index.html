@@ -14,42 +14,31 @@
     <header id="hud">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"></span>
-        <div>
-          <strong>GNM <em>ESSENCE</em></strong>
-          <small>BODY + FACE · MOCAP ESSENCE</small>
-        </div>
+        <strong>GNM <em>ESSENCE</em></strong>
       </div>
-      <nav class="modes" aria-label="Mesh view">
-        <button type="button" data-shot="0" title="Body + face side by side (0)">0 Both</button>
-        <button type="button" data-shot="1" title="GNM Face mocap only (1)">1 Face</button>
-        <select id="body-shot-select" aria-label="GNM Body camera angle" title="GNM Body-only camera angles (2–9)">
-          <option value="" disabled>2–9 Body angle</option>
-          <option value="2">2 · Front</option>
-          <option value="3">3 · Left ¾</option>
-          <option value="4">4 · Right ¾</option>
-          <option value="5">5 · Left profile</option>
+      <nav class="modes" aria-label="View controls">
+        <select id="angle-select" aria-label="Camera angle" title="Camera angle — keys 0–9">
+          <option value="0">0 · Front</option>
+          <option value="1">1 · Left ¾</option>
+          <option value="2">2 · Left profile</option>
+          <option value="3">3 · Back-left ¾</option>
+          <option value="4">4 · Back</option>
+          <option value="5">5 · Back-right ¾</option>
           <option value="6">6 · Right profile</option>
-          <option value="7">7 · High ¾</option>
-          <option value="8">8 · Low ¾</option>
-          <option value="9">9 · Back ¾</option>
+          <option value="7">7 · Right ¾</option>
+          <option value="8">8 · High ¾</option>
+          <option value="9">9 · Low ¾</option>
         </select>
+        <button type="button" id="layout-btn" title="Layout: Both → Face → Body (F)">Both</button>
       </nav>
       <div class="actions">
         <span id="status" role="status">Loading meshes…</span>
         <button type="button" id="start-camera" class="primary">Start camera</button>
-        <button type="button" id="look-btn" aria-pressed="false" title="Toggle blue mesh / skin-look colours (T)">Skin look</button>
-        <button type="button" id="fullscreen-btn" title="Fullscreen (F)">Fullscreen</button>
+        <button type="button" id="look-btn" aria-pressed="false" title="Blue / Skin (T)">Skin</button>
+        <button type="button" id="fullscreen-btn" title="Fullscreen (G)">Fullscreen</button>
         <button type="button" id="hide-ui-btn" title="Hide interface (H)">Hide UI</button>
       </div>
     </header>
-
-    <footer id="hint">
-      <span><b>0</b> Both</span><span><b>1</b> Face</span><span><b>2–9</b> Body angles</span>
-      <span><b>T</b> blue / skin</span>
-      <span><b>H</b> hide UI</span><span><b>F</b> fullscreen</span><span><b>B</b> background</span>
-      <span class="view-name" id="view-label">0 · Both</span>
-      <span class="fps" id="fps"></span>
-    </footer>
 
     <section id="loading" aria-live="polite">
       <div class="loading-card">

@@ -12,25 +12,33 @@ const HEAD_FROM_BODY = [0, 1, 2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 20];
 const BG_CYCLE = ["#000000", "#00b140", "transparent", "#081426"];
 const BLUE_DISPLAY = "#1c67ff";
 const SHOTS = {
-  "0": { kind: "both", label: "Both · body + face" },
-  "1": { kind: "face", label: "Face mocap only" },
-  "2": { kind: "body", label: "Front", yaw: 0, elevation: 0 },
-  "3": { kind: "body", label: "Left ¾", yaw: -30, elevation: 0 },
-  "4": { kind: "body", label: "Right ¾", yaw: 30, elevation: 0 },
-  "5": { kind: "body", label: "Left profile", yaw: -80, elevation: 0 },
-  "6": { kind: "body", label: "Right profile", yaw: 80, elevation: 0 },
-  "7": { kind: "body", label: "High ¾", yaw: -28, elevation: 22 },
-  "8": { kind: "body", label: "Low ¾", yaw: 28, elevation: -14 },
-  "9": { kind: "body", label: "Back ¾", yaw: 150, elevation: 8 },
+  "0": { label: "Front", yaw: 0, elevation: 0 },
+  "1": { label: "Left ¾", yaw: -30, elevation: 0 },
+  "2": { label: "Left profile", yaw: -80, elevation: 0 },
+  "3": { label: "Back-left ¾", yaw: -145, elevation: 8 },
+  "4": { label: "Back", yaw: 180, elevation: 0 },
+  "5": { label: "Back-right ¾", yaw: 145, elevation: 8 },
+  "6": { label: "Right profile", yaw: 80, elevation: 0 },
+  "7": { label: "Right ¾", yaw: 30, elevation: 0 },
+  "8": { label: "High ¾", yaw: -28, elevation: 22 },
+  "9": { label: "Low ¾", yaw: 28, elevation: -14 },
 };
-const LEGACY_VIEWS = { both: "0", face: "1", body: "2" };
-function shotFromValue(value) {
-  if (value !== null && value !== undefined && /^[0-9]$/.test(value) && SHOTS[value]) return value;
-  return LEGACY_VIEWS[value] || "0";
+const LAYOUTS = ["both", "face", "body"];
+const LAYOUT_LABELS = { both: "Both", face: "Face", body: "Body" };
+function initialViewState() {
+  const view = params.get("view");
+  if (view === "both" || view === "face" || view === "body") return { shot: "0", layout: view };
+  const layout = params.get("layout");
+  return {
+    shot: view !== null && /^[0-9]$/.test(view) && SHOTS[view] ? view : "0",
+    layout: LAYOUTS.includes(layout) ? layout : "both",
+  };
 }
+const initialState = initialViewState();
 
 const state = {
-  shot: shotFromValue(params.get("view")),
+  shot: initialState.shot,
+  layout: initialState.layout,
   look: params.get("look") === "skin" || params.get("skin") === "1" ? "skin" : "blue",
   clean: params.get("clean") === "1",
   autostart: params.get("autostart") === "1",
@@ -84,8 +92,8 @@ const headPose = new HeadPose({ smooth: 0.45, maxDeg: 55 });
 headPose.set(state.mirror);
 
 const FITS = {
-  body: { center: new THREE.Vector3(-0.001, 0.854, 0.023), halfW: 0.665, halfH: 0.86 },
-  face: { center: new THREE.Vector3(0, 0.296, 0.04), halfW: 0.108, halfH: 0.11 },
+  body: { center: new THREE.Vector3(-0.001, 0.854, 0.023), halfW: 0.665, halfD: 0.2, halfH: 0.86 },
+  face: { center: new THREE.Vector3(0, 0.296, 0.04), halfW: 0.108, halfD: 0.12, halfH: 0.11 },
 };
 
 let nextSolveAt = 0;
@@ -100,6 +108,8 @@ function setStatus(text, kind = "") {
   if (el.textContent === text && el.className === kind) return;
   el.textContent = text;
   el.className = kind;
+  el.title = text;
+  el.setAttribute("aria-label", text);
 }
 
 function refreshTrackingStatus() {
@@ -166,17 +176,8 @@ function setClean(on) {
 function setShot(shot, updateUrl = true) {
   if (!SHOTS[shot]) return;
   state.shot = shot;
-  const shotInfo = SHOTS[shot];
-  for (const button of document.querySelectorAll("[data-shot]")) {
-    button.setAttribute("aria-pressed", button.dataset.shot === shot ? "true" : "false");
-  }
-  const select = $("#body-shot-select");
-  if (select) {
-    select.value = shotInfo.kind === "body" ? shot : "";
-    select.classList.toggle("active", shotInfo.kind === "body");
-  }
-  const label = $("#view-label");
-  if (label) label.textContent = `${shot} · ${shotInfo.label}`;
+  const select = $("#angle-select");
+  if (select) select.value = shot;
   if (updateUrl) {
     const url = new URL(location.href);
     url.searchParams.set("view", shot);
@@ -184,9 +185,26 @@ function setShot(shot, updateUrl = true) {
   }
 }
 
-/** Legacy string helper: body→shot 2, face→shot 1, both→shot 0. */
+function setLayout(layout, updateUrl = true) {
+  if (!LAYOUTS.includes(layout)) return;
+  state.layout = layout;
+  const button = $("#layout-btn");
+  if (button) button.textContent = LAYOUT_LABELS[layout];
+  if (updateUrl) {
+    const url = new URL(location.href);
+    if (layout === "both") url.searchParams.delete("layout");
+    else url.searchParams.set("layout", layout);
+    history.replaceState(null, "", url.href);
+  }
+}
+
+function cycleLayout() {
+  setLayout(LAYOUTS[(LAYOUTS.indexOf(state.layout) + 1) % LAYOUTS.length]);
+}
+
+/** Legacy string helper: both / face / body now select the layout. */
 function setMode(mode, updateUrl = true) {
-  setShot(LEGACY_VIEWS[mode] || (SHOTS[mode] ? mode : "0"), updateUrl);
+  if (LAYOUTS.includes(mode)) setLayout(mode, updateUrl);
 }
 
 function setLook(look, updateUrl = true) {
@@ -194,7 +212,7 @@ function setLook(look, updateUrl = true) {
   const button = $("#look-btn");
   if (button) {
     button.setAttribute("aria-pressed", state.look === "skin" ? "true" : "false");
-    button.textContent = state.look === "skin" ? "Blue look" : "Skin look";
+    button.textContent = state.look === "skin" ? "Blue" : "Skin";
   }
   if (updateUrl) {
     const url = new URL(location.href);
@@ -314,11 +332,10 @@ function resizeRenderer() {
   }
 }
 
-function viewsFor(shot, width, height) {
-  const kind = SHOTS[shot]?.kind || "both";
+function viewsFor(layout, width, height) {
   const gap = Math.max(2, Math.round(Math.min(width, height) * 0.004));
-  if (kind === "body") return [{ name: "body", x: 0, y: 0, w: width, h: height }];
-  if (kind === "face") return [{ name: "face", x: 0, y: 0, w: width, h: height }];
+  if (layout === "body") return [{ name: "body", x: 0, y: 0, w: width, h: height }];
+  if (layout === "face") return [{ name: "face", x: 0, y: 0, w: width, h: height }];
   if (width / height >= 1.15) {
     const bw = Math.floor((width - gap) * 0.60);
     return [
@@ -335,18 +352,20 @@ function viewsFor(shot, width, height) {
 
 function currentViews() {
   const width = Math.max(1, canvas.clientWidth), height = Math.max(1, canvas.clientHeight);
-  const key = `${state.shot}:${width}:${height}`;
-  if (viewportCache.key !== key) viewportCache = { key, views: viewsFor(state.shot, width, height) };
+  const key = `${state.layout}:${width}:${height}`;
+  if (viewportCache.key !== key) viewportCache = { key, views: viewsFor(state.layout, width, height) };
   return viewportCache.views;
 }
 
 function fitCamera(camera, fit, aspect, orbit = null) {
   const vfov = camera.fov * Math.PI / 180;
   const tanHalf = Math.tan(vfov / 2);
-  const halfW = fit.halfW, halfH = fit.halfH;
-  const distance = Math.max(halfH / tanHalf, halfW / (tanHalf * Math.max(aspect, 0.01))) * 1.12;
   const yaw = (orbit?.yaw || 0) * Math.PI / 180;
   const elevation = (orbit?.elevation || 0) * Math.PI / 180;
+  const halfH = fit.halfH;
+  // When orbiting toward a profile, the model's depth becomes its visible width.
+  const halfW = fit.halfW * Math.abs(Math.cos(yaw)) + (fit.halfD || fit.halfW) * Math.abs(Math.sin(yaw));
+  const distance = Math.max(halfH / tanHalf, halfW / (tanHalf * Math.max(aspect, 0.01))) * 1.12;
   const horizontal = distance * Math.cos(elevation);
   camera.aspect = aspect;
   camera.position.set(
@@ -371,11 +390,10 @@ function renderFrame() {
     renderer.setViewport(view.x, view.y, view.w, view.h);
     renderer.setScissor(view.x, view.y, view.w, view.h);
     if (view.name === "body" && models.body) {
-      const orbit = SHOTS[state.shot].kind === "body" ? SHOTS[state.shot] : SHOTS["2"];
-      fitCamera(bodyCamera, FITS.body, view.w / view.h, orbit);
+      fitCamera(bodyCamera, FITS.body, view.w / view.h, SHOTS[state.shot]);
       renderer.render(scenes.body, bodyCamera);
     } else if (view.name === "face" && models.face) {
-      fitCamera(faceCamera, FITS.face, view.w / view.h, null);
+      fitCamera(faceCamera, FITS.face, view.w / view.h, SHOTS[state.shot]);
       renderer.render(scenes.face, faceCamera);
     }
   }
@@ -770,10 +788,8 @@ async function toggleFullscreen() {
 }
 
 function bindUi() {
-  for (const button of document.querySelectorAll("[data-shot]")) {
-    button.addEventListener("click", () => setShot(button.dataset.shot));
-  }
-  $("#body-shot-select")?.addEventListener("change", (event) => setShot(event.currentTarget.value));
+  $("#angle-select")?.addEventListener("change", (event) => setShot(event.currentTarget.value));
+  $("#layout-btn")?.addEventListener("click", cycleLayout);
   $("#look-btn")?.addEventListener("click", toggleLook);
   $("#start-camera")?.addEventListener("click", startCamera);
   $("#clean-start-btn")?.addEventListener("click", startCamera);
@@ -785,8 +801,9 @@ function bindUi() {
     const key = event.key.toLowerCase();
     if (/^[0-9]$/.test(key)) setShot(key);
     else if (key === "t") toggleLook();
+    else if (key === "f") cycleLayout();
+    else if (key === "g") toggleFullscreen();
     else if (key === "h") setClean(!state.clean);
-    else if (key === "f") toggleFullscreen();
     else if (key === "b") cycleBackground();
   });
 }
@@ -797,8 +814,6 @@ function updateFps(now) {
     state.fps = Math.round(fpsFrames * 1000 / (now - lastFpsAt));
     fpsFrames = 0;
     lastFpsAt = now;
-    const fps = $("#fps");
-    if (fps) fps.textContent = `${state.fps} FPS`;
   }
 }
 
@@ -840,7 +855,8 @@ function debugStats() {
   return {
     ready: state.modelsReady,
     shot: state.shot,
-    mode: SHOTS[state.shot].kind,
+    mode: state.layout,
+    layout: state.layout,
     shotLabel: SHOTS[state.shot].label,
     look: state.look,
     clean: state.clean,
@@ -887,7 +903,8 @@ function debugStats() {
 }
 
 const api = {
-  get mode() { return SHOTS[state.shot].kind; },
+  get mode() { return state.layout; },
+  get layout() { return state.layout; },
   get shot() { return state.shot; },
   get look() { return state.look; },
   get ready() { return state.modelsReady; },
@@ -900,6 +917,8 @@ const api = {
   get error() { return state.fatal || state.cameraError || state.trackerError || state.bodyTrackerError; },
   setMode,
   setShot,
+  setLayout,
+  cycleLayout,
   setLook,
   setClean,
   startCamera,
@@ -952,6 +971,7 @@ async function boot() {
   bindUi();
   setBackground(params.get("bg") || "#000000");
   setShot(state.shot, false);
+  setLayout(state.layout, false);
   setLook(state.look, false);
   setCameraUi();
   resizeRenderer();

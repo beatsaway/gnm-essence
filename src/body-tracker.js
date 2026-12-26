@@ -40,8 +40,8 @@ export function retargetBody(pose, hands) {
   const out = {};
   if (pose) {
     // GNM Body's left arm is at +X (screen-right when facing the camera).
-    // MediaPipe's "left" is the person's anatomical left (screen-left in the
-    // unmirrored image), so feed it to the GNM right arm for mirror-like motion.
+    // In the raw/unmirrored webcam image MediaPipe's left-side landmarks
+    // (11/13/15) are also on screen-right, so pair them with GNM's left arm.
     const arm = (gnmSide, shoulderIndex, elbowIndex, wristIndex) => {
       const shoulder = pose[shoulderIndex], elbow = pose[elbowIndex], wrist = pose[wristIndex];
       if (!shoulder || !elbow || !wrist) return;
@@ -65,8 +65,8 @@ export function retargetBody(pose, hands) {
       // Keep the neutral sagittal arm angle until a reliable depth signal is tuned.
       out[`${gnmSide}_arm_fwd`] = 4;
     };
-    arm("l", 12, 14, 16); // MediaPipe right -> screen-right -> GNM left
-    arm("r", 11, 13, 15); // MediaPipe left  -> screen-left  -> GNM right
+    arm("l", 11, 13, 15); // screen-right pose side -> GNM left arm (+X)
+    arm("r", 12, 14, 16); // screen-left pose side  -> GNM right arm (-X)
   }
   if (hands && hands.length) {
     for (const hand of hands) {
@@ -79,6 +79,14 @@ export function retargetBody(pose, hands) {
     }
   }
   return out;
+}
+
+/**
+ * Tasks Vision's PoseLandmarker emits `landmarks`; some wrapped/older builds
+ * emit `poseLandmarks`. Read both so live pose never silently becomes null.
+ */
+export function poseLandmarksOf(result) {
+  return result?.poseLandmarks?.[0] || result?.landmarks?.[0] || null;
 }
 
 export class BodyTracker {
@@ -136,7 +144,7 @@ export class BodyTracker {
     if (this.hands) {
       try { handResult = this.hands.detectForVideo(source, now); } catch { handResult = null; }
     }
-    const pose = poseResult?.poseLandmarks?.[0] || null;
+    const pose = poseLandmarksOf(poseResult);
     const detectedHands = [];
     if (handResult?.landmarks) {
       const handednesses = handResult.handednesses || handResult.handedness || [];
