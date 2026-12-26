@@ -80,4 +80,3 @@ for (const [actor, groups] of Object.entries(PARAM_GROUPS)) {
 export function parameterDefinition(actor, kind, index) {
   return BY_KEY.get(`${actor}:${kind}:${Number(index)}`) || null;
 }
-
