@@ -73,11 +73,15 @@ const state = {
   lastDetectAt: 0,
   settingsOpen: false,
   settingsTab: "head",
+  compareReset: false,
   headIdentity: new Float32Array(PARAM_COUNTS.head.identity),
   bodyIdentity: new Float32Array(PARAM_COUNTS.body.identity),
   headExpressionBias: new Float32Array(PARAM_COUNTS.head.expression),
   bodyExpressionBias: new Float32Array(PARAM_COUNTS.body.expression),
 };
+
+const ZERO_BODY_IDENTITY = new Float32Array(PARAM_COUNTS.body.identity);
+const ZERO_HEAD_IDENTITY = new Float32Array(PARAM_COUNTS.head.identity);
 
 if (state.clean) document.body.classList.add("clean");
 
@@ -189,7 +193,7 @@ function cycleBackground() {
 function setClean(on) {
   state.clean = !!on;
   if (state.clean && state.settingsOpen) setSettingsOpen(false);
-  if (state.clean) closePhotoDialog();
+  if (state.clean) hidePhotoPanel();
   document.body.classList.toggle("clean", state.clean);
   const url = new URL(location.href);
   if (state.clean) url.searchParams.set("clean", "1"); else url.searchParams.delete("clean");
@@ -367,7 +371,11 @@ function setSettingsOpen(open) {
   button.setAttribute("aria-expanded", state.settingsOpen ? "true" : "false");
   document.body.classList.toggle("settings-open", state.settingsOpen);
   if (state.settingsOpen) setSettingsTab(state.settingsTab, false);
-  else if (panel.contains(document.activeElement)) button.focus();
+  else {
+    setCompareReset(false);
+    hidePhotoPanel();
+    if (panel.contains(document.activeElement)) button.focus();
+  }
   resizeRenderer();
 }
 
@@ -456,7 +464,19 @@ async function ensurePhotoLandmarker() {
   return photoLandmarkerPromise;
 }
 
-function resetPhotoDialog() {
+function photoPanelIsOpen() {
+  const panel = $("#photo-panel");
+  return !!panel && !panel.hidden;
+}
+
+function openPhotoPanel() {
+  const panel = $("#photo-panel");
+  if (!panel) return;
+  panel.hidden = false;
+  $("#photo-upload-btn")?.setAttribute("aria-expanded", "true");
+}
+
+function resetPhotoPanel() {
   photoState.token++;
   photoState.suggestion = null;
   if (photoState.previewUrl) {
@@ -473,12 +493,18 @@ function resetPhotoDialog() {
   if (bars) bars.textContent = "";
   const error = $("#photo-error");
   if (error) { error.hidden = true; error.textContent = ""; }
+  const empty = $("#photo-drop-empty");
+  if (empty) empty.hidden = false;
+  $("#photo-dropzone")?.classList.remove("dragover");
+  $("#photo-row")?.classList.remove("dragover");
   const apply = $("#photo-apply-btn");
   if (apply) apply.disabled = true;
 }
 
 function showPhotoError(message) {
   photoState.suggestion = null;
+  const empty = $("#photo-drop-empty");
+  if (empty) empty.hidden = true;
   const status = $("#photo-status");
   if (status) status.hidden = true;
   const result = $("#photo-result");
@@ -491,6 +517,8 @@ function showPhotoError(message) {
 
 function showPhotoSuggestion(suggestion) {
   photoState.suggestion = suggestion;
+  const empty = $("#photo-drop-empty");
+  if (empty) empty.hidden = true;
   const status = $("#photo-status");
   if (status) { status.textContent = "Face found · suggestions ready"; status.hidden = false; }
   const bars = $("#photo-macro-bars");
@@ -528,13 +556,14 @@ function showPhotoSuggestion(suggestion) {
 }
 
 async function analyzePhotoFile(file) {
-  const dialog = $("#photo-dialog");
-  resetPhotoDialog();
-  if (dialog && !dialog.open) dialog.showModal();
+  resetPhotoPanel();
+  openPhotoPanel();
   const token = photoState.token;
   const status = $("#photo-status");
   const preview = $("#photo-preview");
   if (status) { status.textContent = "Analyzing on-device…"; status.hidden = false; }
+  const empty = $("#photo-drop-empty");
+  if (empty) empty.hidden = true;
   if (!file) { showPhotoError("No photo selected."); return; }
   if (!file.type.startsWith("image/")) {
     showPhotoError("Choose an image file (JPEG, PNG or WebP).");
@@ -622,18 +651,28 @@ async function analyzePhotoFile(file) {
   showPhotoSuggestion(suggestion);
 }
 
-function closePhotoDialog() {
-  const dialog = $("#photo-dialog");
-  if (dialog?.open) dialog.close();
+function hidePhotoPanel() {
+  const panel = $("#photo-panel");
+  if (panel) panel.hidden = true;
+  $("#photo-upload-btn")?.setAttribute("aria-expanded", "false");
+  resetPhotoPanel();
 }
 
 function applyPhotoSuggestion() {
   const suggestion = photoState.suggestion;
   if (!suggestion) return;
   const identity = suggestion.identity.slice();
-  closePhotoDialog();
+  hidePhotoPanel();
   for (let i = 0; i < identity.length; i++) setParameter("head", "identity", i, identity[i]);
   syncFaceSettings("head");
+  nextSolveAt = 0;
+}
+
+function setCompareReset(on) {
+  const next = !!on;
+  if (state.compareReset === next) return;
+  state.compareReset = next;
+  $("#compare-reset-btn")?.setAttribute("aria-pressed", next ? "true" : "false");
   nextSolveAt = 0;
 }
 
@@ -924,7 +963,8 @@ function setBodyExpression(phi) {
   if (!model) return;
   for (let i = 0; i < HEAD_FROM_BODY.length; i++) {
     const mocapValue = Math.max(-2, Math.min(2, (phi[HEAD_FROM_BODY[i]] || 0) * bodyExpressionGain(i)));
-    model.expression[i] = Math.max(-3, Math.min(3, mocapValue + (state.bodyExpressionBias[i] || 0)));
+    const bias = state.compareReset ? 0 : (state.bodyExpressionBias[i] || 0);
+    model.expression[i] = Math.max(-3, Math.min(3, mocapValue + bias));
   }
 }
 
@@ -944,7 +984,8 @@ function solveBody(now) {
   }
   applyBodyPose(values, model.solver, model.rotations);
   setBodyExpression(state.faceEma);
-  const vertices = model.solver.evaluate(model.identity, model.expression, model.rotations, model.translation);
+  const identity = state.compareReset ? ZERO_BODY_IDENTITY : model.identity;
+  const vertices = model.solver.evaluate(identity, model.expression, model.rotations, model.translation);
   const solvedNormals = model.solver.computeNormals();
   (model.positions.array).set(vertices.subarray(0, Math.min(vertices.length, model.positions.array.length)));
   (model.normals.array).set(solvedNormals.subarray(0, Math.min(solvedNormals.length, model.normals.array.length)));
@@ -966,10 +1007,12 @@ function solveFace() {
   for (let i = 0; i < expression.length; i++) {
     const min = i === 15 ? -0.5 : -3;
     const max = i === 15 ? 1.5 : 3;
-    const value = (state.faceEma[i] || 0) + (state.headExpressionBias[i] || 0);
+    const bias = state.compareReset ? 0 : (state.headExpressionBias[i] || 0);
+    const value = (state.faceEma[i] || 0) + bias;
     expression[i] = Math.max(min, Math.min(max, value));
   }
-  const vertices = model.solver.evaluate(model.identity, expression, model.rotations, model.translation);
+  const identity = state.compareReset ? ZERO_HEAD_IDENTITY : model.identity;
+  const vertices = model.solver.evaluate(identity, expression, model.rotations, model.translation);
   const solvedNormals = model.solver.computeVertexNormals();
   const pos = model.positions.array, nor = model.normals.array;
   pos.set(vertices.subarray(0, Math.min(vertices.length, pos.length)));
@@ -1207,6 +1250,32 @@ async function toggleFullscreen() {
   }
 }
 
+function bindPhotoDropTarget(target) {
+  if (!target) return;
+  target.addEventListener("dragover", (event) => {
+    if (!event.dataTransfer) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    if (!photoPanelIsOpen()) openPhotoPanel();
+    $("#photo-dropzone")?.classList.add("dragover");
+    target.classList.add("dragover");
+  });
+  target.addEventListener("dragleave", (event) => {
+    if (target.contains(event.relatedTarget)) return;
+    target.classList.remove("dragover");
+    $("#photo-dropzone")?.classList.remove("dragover");
+  });
+  target.addEventListener("drop", (event) => {
+    event.preventDefault();
+    target.classList.remove("dragover");
+    $("#photo-dropzone")?.classList.remove("dragover");
+    const files = event.dataTransfer?.files;
+    if (!files || !files.length) return;
+    const file = [...files].find((item) => item.type.startsWith("image/")) || files[0];
+    analyzePhotoFile(file);
+  });
+}
+
 function bindUi() {
   $("#angle-select")?.addEventListener("change", (event) => setShot(event.currentTarget.value));
   $("#layout-btn")?.addEventListener("click", cycleLayout);
@@ -1220,9 +1289,9 @@ function bindUi() {
   $("#settings-reset")?.addEventListener("click", () => resetParameters());
   $("#sync-body-to-head")?.addEventListener("click", () => syncFaceSettings("body"));
   $("#sync-head-to-body")?.addEventListener("click", () => syncFaceSettings("head"));
-  $("#photo-upload-btn")?.addEventListener("click", () => $("#photo-file")?.click());
-  $("#photo-choose-btn")?.addEventListener("click", () => $("#photo-file")?.click());
-  $("#photo-close")?.addEventListener("click", closePhotoDialog);
+  $("#photo-upload-btn")?.addEventListener("click", () => { openPhotoPanel(); $("#photo-file")?.click(); });
+  $("#photo-choose-btn")?.addEventListener("click", () => { openPhotoPanel(); $("#photo-file")?.click(); });
+  $("#photo-close")?.addEventListener("click", hidePhotoPanel);
   $("#photo-apply-btn")?.addEventListener("click", applyPhotoSuggestion);
   $("#photo-file")?.addEventListener("change", (event) => {
     const input = event.currentTarget;
@@ -1230,11 +1299,37 @@ function bindUi() {
     input.value = "";
     if (file) analyzePhotoFile(file);
   });
-  const photoDialog = $("#photo-dialog");
-  photoDialog?.addEventListener("close", resetPhotoDialog);
-  photoDialog?.addEventListener("click", (event) => {
-    if (event.target === photoDialog) photoDialog.close();
+  bindPhotoDropTarget($("#photo-row"));
+  bindPhotoDropTarget($("#photo-panel"));
+  window.addEventListener("dragover", (event) => {
+    if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
   });
+  window.addEventListener("drop", (event) => {
+    if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
+  });
+  const compareBtn = $("#compare-reset-btn");
+  if (compareBtn) {
+    compareBtn.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      try { compareBtn.setPointerCapture(event.pointerId); } catch {}
+      setCompareReset(true);
+    });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      compareBtn.addEventListener(type, () => setCompareReset(false));
+    }
+    compareBtn.addEventListener("keydown", (event) => {
+      if (event.key !== " " && event.key !== "Enter") return;
+      event.preventDefault();
+      setCompareReset(true);
+    });
+    compareBtn.addEventListener("keyup", (event) => {
+      if (event.key !== " " && event.key !== "Enter") return;
+      event.preventDefault();
+      setCompareReset(false);
+    });
+    compareBtn.addEventListener("blur", () => setCompareReset(false));
+  }
+  window.addEventListener("blur", () => setCompareReset(false));
   for (const button of document.querySelectorAll("[data-settings-tab]")) {
     button.addEventListener("click", () => setSettingsTab(button.dataset.settingsTab));
   }
@@ -1251,10 +1346,10 @@ function bindUi() {
   window.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const key = event.key.toLowerCase();
-    if ($("#photo-dialog")?.open) return;
     if (key === "escape" && state.settingsOpen) {
       event.preventDefault();
-      setSettingsOpen(false);
+      if (photoPanelIsOpen()) hidePhotoPanel();
+      else setSettingsOpen(false);
       return;
     }
     if (event.target instanceof Element
@@ -1323,7 +1418,8 @@ function debugStats() {
     clean: state.clean,
     settingsOpen: state.settingsOpen,
     settingsTab: state.settingsTab,
-    photoDialogOpen: !!$("#photo-dialog")?.open,
+    photoPanelOpen: photoPanelIsOpen(),
+    compareReset: state.compareReset,
     photoSuggestionReady: !!photoState.suggestion,
     photoSuggestion: photoState.suggestion ? {
       identity: photoState.suggestion.identity.map((value) => Math.round(value * 1000) / 1000),

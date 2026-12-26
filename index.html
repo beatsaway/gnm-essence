@@ -48,6 +48,7 @@
           <button type="button" role="tab" data-settings-tab="body" aria-selected="false">Body</button>
         </div>
         <div class="settings-actions">
+          <button type="button" id="compare-reset-btn" aria-pressed="false" title="Press and hold to preview neutral GNM identity/expression settings; release to restore">Hold reset</button>
           <button type="button" id="settings-reset" title="Reset all GNM parameters">Reset</button>
           <button type="button" id="settings-close" aria-label="Close settings" title="Close (Esc)">×</button>
         </div>
@@ -57,37 +58,37 @@
         <button type="button" id="sync-body-to-head" title="Overwrite Head identity + expression from Body Face build + expression (approximate best fit)">Body → Head</button>
         <button type="button" id="sync-head-to-body" title="Overwrite Body Face build + expression from Head identity + expression (approximate best fit)">Head → Body</button>
       </div>
-      <div class="photo-row">
+      <div class="photo-row" id="photo-row">
         <div class="photo-row-copy">
           <strong>Photo → GNM</strong>
           <span>1 front-facing face · on-device</span>
         </div>
-        <button type="button" id="photo-upload-btn" class="primary">Upload photo</button>
+        <button type="button" id="photo-upload-btn" class="primary" aria-expanded="false" aria-controls="photo-panel">Upload photo</button>
       </div>
+      <section id="photo-panel" class="photo-panel" aria-label="Photo to GNM Head and Body" hidden>
+        <div class="photo-panel-top">
+          <strong>Photo → Head + Body</strong>
+          <button type="button" id="photo-close" aria-label="Hide photo panel" title="Hide">×</button>
+        </div>
+        <div id="photo-dropzone" class="photo-dropzone">
+          <img id="photo-preview" alt="Selected photo preview" hidden>
+          <div class="photo-info">
+            <div id="photo-drop-empty" class="photo-empty">Drop a face photo here</div>
+            <div id="photo-status" class="photo-status" role="status" hidden>Analyzing on-device…</div>
+            <div id="photo-result" hidden>
+              <div id="photo-macro-bars" class="photo-macro-bars"></div>
+            </div>
+            <div id="photo-error" class="photo-error" role="alert" hidden></div>
+          </div>
+        </div>
+        <div class="photo-actions">
+          <button type="button" id="photo-choose-btn">Choose photo</button>
+          <button type="button" id="photo-apply-btn" class="primary" disabled>Apply to Head + Body</button>
+        </div>
+        <input id="photo-file" type="file" accept="image/*" hidden>
+      </section>
       <div id="settings-scroll" class="settings-scroll"></div>
     </aside>
-
-    <dialog id="photo-dialog" aria-labelledby="photo-title">
-      <div class="photo-dialog-top">
-        <strong id="photo-title">Photo → GNM Head + Body</strong>
-        <button type="button" id="photo-close" aria-label="Close photo dialog" title="Close">×</button>
-      </div>
-      <div class="photo-dialog-body">
-        <img id="photo-preview" alt="Selected photo preview" hidden>
-        <div class="photo-info">
-          <div id="photo-status" class="photo-status" role="status">Analyzing on-device…</div>
-          <div id="photo-result" hidden>
-            <div id="photo-macro-bars" class="photo-macro-bars"></div>
-          </div>
-          <div id="photo-error" class="photo-error" role="alert" hidden></div>
-        </div>
-      </div>
-      <div class="photo-dialog-actions">
-        <button type="button" id="photo-choose-btn">Choose photo</button>
-        <button type="button" id="photo-apply-btn" class="primary" disabled>Apply to Head + Body</button>
-      </div>
-      <input id="photo-file" type="file" accept="image/*" hidden>
-    </dialog>
 
     <section id="loading" aria-live="polite">
       <div class="loading-card">

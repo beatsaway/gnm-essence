@@ -285,38 +285,67 @@ try {
   const afterSyncReset = await parameterState();
   assert.ok(Object.values(afterSyncReset).every((actor) => [...actor.identity, ...actor.expression].every((value) => value === 0)), "Reset after sync returns to neutral");
 
-  // 1c. Photo upload: one image analyzed on-device by IMAGE-mode MediaPipe,
-  // then Apply writes Head identity and auto-runs Head → Body.
+  // 1c. Photo upload is an inline reveal panel under Upload photo — no modal.
+  // Upload reveals it and invokes the picker; a drag/drop on the panel or row works.
   assert.equal(await client.evaluate("(()=>{const b=document.getElementById('photo-upload-btn');const r=b.getBoundingClientRect();return !!b && r.width>0 && r.height>0;})()"), true, "Upload photo button is visible in Settings");
+  assert.equal((await stats()).photoPanelOpen, false, "photo panel starts collapsed");
+  const reveal = JSON.parse(await client.evaluate(`(()=>{
+    const input = document.getElementById('photo-file');
+    const originalClick = input.click;
+    let pickerCalls = 0;
+    input.click = function () { pickerCalls++; };
+    document.getElementById('photo-upload-btn').click();
+    input.click = originalClick;
+    const button = document.getElementById('photo-upload-btn');
+    const panel = document.getElementById('photo-panel');
+    const settings = document.getElementById('settings-panel').getBoundingClientRect();
+    const rect = panel.getBoundingClientRect();
+    return JSON.stringify({
+      pickerCalls, open: !panel.hidden, expanded: button.getAttribute('aria-expanded'),
+      inSettings: rect.left >= settings.left && rect.right <= settings.right + 0.5 && rect.top >= 44,
+      emptyShown: !document.getElementById('photo-drop-empty').hidden,
+      emptyText: document.getElementById('photo-drop-empty').textContent,
+    });
+  })()`));
+  console.log("Upload reveal:", JSON.stringify(reveal));
+  assert.equal(reveal.pickerCalls, 1, "Upload photo opens the picker");
+  assert.equal(reveal.open, true);
+  assert.equal(reveal.expanded, "true");
+  assert.equal(reveal.inSettings, true, "photo panel is inside the Settings drawer below Upload photo");
+  assert.equal(reveal.emptyShown, true);
+  assert.equal(reveal.emptyText, "Drop a face photo here");
+
   await client.evaluate(`(async()=>{
     const blob = await fetch('/tests/artifacts/gnm-face-blue.png').then((response) => response.blob());
     const file = new File([blob], 'gnm-face-blue.png', { type: 'image/png' });
     const transfer = new DataTransfer(); transfer.items.add(file);
-    const input = document.getElementById('photo-file');
-    input.files = transfer.files;
-    input.dispatchEvent(new Event('change', { bubbles: true }));
+    const zone = document.getElementById('photo-dropzone');
+    zone.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    zone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
     return true;
   })()`);
   await client.waitFor("__gnmEssence.debug.stats().photoSuggestionReady === true || (document.getElementById('photo-error') && !document.getElementById('photo-error').hidden)", 180000);
   await sleep(500);
   s = await stats();
   const photoError = await client.evaluate("document.getElementById('photo-error').hidden ? '' : document.getElementById('photo-error').textContent");
-  assert.equal(photoError, "", "the GNM face fixture is detected");
-  assert.equal(s.photoDialogOpen, true);
+  assert.equal(photoError, "", "the GNM face fixture dropped on the panel is detected");
+  assert.equal(s.photoPanelOpen, true);
   assert.equal(s.photoSuggestionReady, true);
   assert.equal(s.photoSuggestion.identity.length, 10);
   assert.ok(s.photoSuggestion.identity.some((value) => Math.abs(value) > 0.01), "photo suggestions are non-neutral");
   assert.equal(await client.evaluate("document.querySelectorAll('#photo-macro-bars .photo-macro-row').length"), 7);
   assert.equal(await client.evaluate("document.getElementById('photo-apply-btn').disabled"), false);
+  assert.equal(await client.evaluate("document.getElementById('photo-drop-empty').hidden"), true);
   const photoSuggestion = s.photoSuggestion;
   console.log("Photo suggestion:", JSON.stringify(photoSuggestion));
-  await shot("gnm-photo-dialog.png");
+  await shot("gnm-photo-panel.png");
   await client.evaluate("__gnmEssence.debug.snapshot(); true");
   await sleep(100);
   await client.evaluate("document.getElementById('photo-apply-btn').click(); true");
   await sleep(900);
   s = await stats();
-  assert.equal(s.photoDialogOpen, false);
+  assert.equal(s.photoPanelOpen, false);
+  assert.equal(await client.evaluate("document.getElementById('photo-panel').hidden"), true);
   assert.equal(s.settingsTab, "body", "photo Apply switches to the Body tab");
   await shot("gnm-photo-applied.png");
   const photoParams = await parameterState();
@@ -332,27 +361,63 @@ try {
   await client.evaluate("__gnmEssence.resetParameters(); true");
   await sleep(200);
 
-  // A blank image must be rejected with a clear error and no enabled Apply.
+  // Drop a blank image onto the upload row while the panel is collapsed: it
+  // must reveal the panel and reject with an error, with Apply disabled.
   await client.evaluate(`(async()=>{
     const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 320;
     const ctx = canvas.getContext('2d'); ctx.fillStyle = '#20242b'; ctx.fillRect(0, 0, 320, 320);
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
     const file = new File([blob], 'blank.png', { type: 'image/png' });
     const transfer = new DataTransfer(); transfer.items.add(file);
-    const input = document.getElementById('photo-file'); input.files = transfer.files;
-    input.dispatchEvent(new Event('change', { bubbles: true }));
+    const row = document.getElementById('photo-row');
+    row.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    row.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
     return true;
   })()`);
-  await client.waitFor("document.getElementById('photo-dialog').open && document.getElementById('photo-error') && !document.getElementById('photo-error').hidden", 30000);
+  await client.waitFor("__gnmEssence.debug.stats().photoPanelOpen === true && document.getElementById('photo-error') && !document.getElementById('photo-error').hidden", 30000);
   const noFaceError = await client.evaluate("document.getElementById('photo-error').textContent");
   console.log("Photo no-face error:", noFaceError);
   assert.match(noFaceError, /No face found/);
   assert.equal(await client.evaluate("document.getElementById('photo-apply-btn').disabled"), true);
-  assert.equal((await stats()).photoDialogOpen, true);
+  assert.equal((await stats()).photoPanelOpen, true);
   assert.equal((await stats()).photoSuggestionReady, false);
   await client.evaluate("document.getElementById('photo-close').click(); true");
   await sleep(250);
-  assert.equal((await stats()).photoDialogOpen, false);
+  assert.equal((await stats()).photoPanelOpen, false);
+
+  // Hold reset: press and hold → render neutral; release → restore current values.
+  await client.evaluate("__gnmEssence.debug.setParameter('head','identity',0,1); __gnmEssence.debug.setParameter('head','expression',10,1.5); true");
+  await sleep(500);
+  await client.evaluate("__gnmEssence.debug.snapshot(); true");
+  await sleep(100);
+  const holdButton = JSON.parse(await client.evaluate("JSON.stringify((()=>{const b=document.getElementById('compare-reset-btn');const r=b.getBoundingClientRect();return {text:b.textContent,w:r.width,h:r.height,aria:b.getAttribute('aria-pressed')}})())"));
+  assert.ok(holdButton.w > 0 && holdButton.h > 0, "Hold reset button is visible in the Settings top bar");
+  assert.equal(holdButton.text, "Hold reset");
+  assert.equal(holdButton.aria, "false");
+  await client.evaluate("(()=>{const b=document.getElementById('compare-reset-btn');b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerId:515,pointerType:'mouse',button:0,isPrimary:true}));return true;})()");
+  await sleep(500);
+  s = await stats();
+  assert.equal(s.compareReset, true, "holding Hold reset enters comparison");
+  assert.equal(await client.evaluate("document.getElementById('compare-reset-btn').getAttribute('aria-pressed')"), "true");
+  const heldParams = await parameterState();
+  assert.equal(heldParams.head.identity[0], 1, "Hold reset does not erase the stored Head identity");
+  assert.equal(heldParams.head.expression[10], 1.5, "Hold reset does not erase the stored expression offset");
+  const whileHeld = await settingsMotion();
+  console.log("Hold reset → neutral:", JSON.stringify(whileHeld));
+  assert.ok(whileHeld.face.max > 0.002 && whileHeld.face.changed > 1000, "Hold reset renders the neutral Head while held");
+  await client.evaluate("(()=>{const b=document.getElementById('compare-reset-btn');b.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,pointerId:515,pointerType:'mouse',button:0,isPrimary:true}));return true;})()");
+  await sleep(500);
+  s = await stats();
+  assert.equal(s.compareReset, false, "releasing Hold reset exits comparison");
+  assert.equal(await client.evaluate("document.getElementById('compare-reset-btn').getAttribute('aria-pressed')"), "false");
+  const afterRelease = await settingsMotion();
+  console.log("Hold reset → restored:", JSON.stringify(afterRelease));
+  assert.ok(afterRelease.face.max < 0.0001, "releasing Hold reset restores the current Head geometry");
+  const restoredHoldParams = await parameterState();
+  assert.equal(restoredHoldParams.head.identity[0], 1);
+  assert.equal(restoredHoldParams.head.expression[10], 1.5);
+  await client.evaluate("__gnmEssence.resetParameters(); true");
+  await sleep(200);
 
   await client.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); true");
   await sleep(250);
