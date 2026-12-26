@@ -4,8 +4,12 @@ import { gnmExpression } from "./src/config.js";
 import { applyBodyPose, idleValues } from "./src/bodyMotion.js";
 import { BodyTracker, retargetBody } from "./src/body-tracker.js";
 import { LOOK, paintHeadSkin, paintBodySkin } from "./src/gnm-look.js";
-import { FACE_SYNC, PARAM_COUNTS, PARAM_GROUPS, parameterDefinition } from "./src/gnm-params.js";
+import { FACE_SYNC, PARAM_COUNTS, parameterDefinition, parameterGroupsFor, registerHeadTierDefinitions } from "./src/gnm-params.js";
 import { PHOTO_MACRO_SCALE, PHOTO_MACROS, suggestIdentityFromLandmarks } from "./src/photo-identity.js";
+import {
+  HEAD_TIER_DIMENSIONS, HEAD_TIER_OPTIONS, ensureHeadTier, getHeadTierManifest,
+  headTierOption, isValidHeadTierChoice, resolveHeadTier,
+} from "./src/gnm-head-tiers.js";
 
 const $ = (selector) => document.querySelector(selector);
 const params = new URLSearchParams(location.search);
@@ -38,6 +42,7 @@ function initialViewState() {
   };
 }
 const initialState = initialViewState();
+const initialHeadTier = isValidHeadTierChoice(params.get("tier")) ? params.get("tier") : "auto";
 
 const state = {
   shot: initialState.shot,
@@ -74,14 +79,20 @@ const state = {
   settingsOpen: false,
   settingsTab: "head",
   compareReset: false,
-  headIdentity: new Float32Array(PARAM_COUNTS.head.identity),
+  headTier: initialHeadTier,
+  headTierResolved: "classic",
+  headTierDimensions: PARAM_COUNTS.head.identity,
+  headTierChanging: false,
+  headTierManifest: null,
+  headTierError: null,
+  headIdentity: new Float32Array(HEAD_TIER_DIMENSIONS.studio),
   bodyIdentity: new Float32Array(PARAM_COUNTS.body.identity),
   headExpressionBias: new Float32Array(PARAM_COUNTS.head.expression),
   bodyExpressionBias: new Float32Array(PARAM_COUNTS.body.expression),
 };
 
 const ZERO_BODY_IDENTITY = new Float32Array(PARAM_COUNTS.body.identity);
-const ZERO_HEAD_IDENTITY = new Float32Array(PARAM_COUNTS.head.identity);
+const ZERO_HEAD_IDENTITY = new Float32Array(HEAD_TIER_DIMENSIONS.studio);
 
 if (state.clean) document.body.classList.add("clean");
 
@@ -104,6 +115,7 @@ let photoLandmarker = null;
 let photoLandmarkerPromise = null;
 let photoCanvas = null;
 const photoState = { token: 0, previewUrl: null, suggestion: null };
+let headTierLoadToken = 0;
 let headBodyDriver = new HeadBodyDriver();
 const headPose = new HeadPose({ smooth: 0.45, maxDeg: 55 });
 headPose.set(state.mirror);
@@ -325,6 +337,7 @@ function syncFaceSettings(source) {
       FACE_SYNC.bodyFaceStart, FACE_SYNC.bodyFaceStart + 10,
     ));
     for (let i = 0; i < 10; i++) setParameter("head", "identity", i, headIdentity[i]);
+    for (let i = 10; i < state.headIdentity.length; i++) setParameter("head", "identity", i, 0);
     for (let i = 0; i < PARAM_COUNTS.head.expression; i++) setParameter("head", "expression", i, 0);
     for (let i = 0; i < HEAD_FROM_BODY.length; i++) {
       const value = (state.bodyExpressionBias[i] || 0) / bodyExpressionGain(i);
@@ -379,21 +392,153 @@ function setSettingsOpen(open) {
   resizeRenderer();
 }
 
+function createHeadTierControl() {
+  const wrap = document.createElement("div");
+  wrap.className = "tier-control";
+  const label = document.createElement("label");
+  label.htmlFor = "head-tier-select";
+  label.textContent = "Identity detail";
+  const select = document.createElement("select");
+  select.id = "head-tier-select";
+  select.setAttribute("aria-label", "GNM Head identity detail");
+  select.title = "GNM Head v4 identity detail tier. Higher tiers load extra official identity rows; values are kept when switching.";
+  for (const option of HEAD_TIER_OPTIONS) {
+    const item = document.createElement("option");
+    item.value = option.id;
+    item.textContent = option.id === "auto" ? "Auto" : `${option.label} · ${option.short}`;
+    select.appendChild(item);
+  }
+  select.value = state.headTier;
+  const status = document.createElement("div");
+  status.id = "head-tier-status";
+  status.className = "tier-status";
+  wrap.append(label, select, status);
+  return wrap;
+}
+
+function syncHeadTierUi(message = null) {
+  const select = $("#head-tier-select");
+  if (select) {
+    if (select.value !== state.headTier) select.value = state.headTier;
+    select.disabled = state.headTierChanging || !state.headTierManifest;
+  }
+  const status = $("#head-tier-status");
+  if (!status) return;
+  if (message) {
+    status.textContent = message;
+  } else if (state.headTierError) {
+    status.textContent = state.headTierError;
+  } else if (!state.headTierManifest) {
+    status.textContent = "Identity tiers unavailable — using Classic 10D.";
+  } else {
+    const option = headTierOption(state.headTierResolved);
+    const label = state.headTier === "auto" ? `Auto → ${option.label} · ${option.short}` : `${option.label} · ${option.short}`;
+    status.textContent = `${label} · ${state.headTierDimensions} identity components active`;
+    status.title = option.description || "";
+  }
+}
+
+function updateHeadTierVisibility() {
+  const dimensions = state.headTierDimensions;
+  for (const group of document.querySelectorAll("#settings-head .param-group[data-extra-tier='true']")) {
+    let active = 0;
+    for (const row of group.querySelectorAll(".param-row")) {
+      const index = Number(row.dataset.index);
+      const show = Number.isFinite(index) && index < dimensions;
+      row.hidden = !show;
+      if (show) active++;
+    }
+    group.hidden = active === 0;
+    const count = group.querySelector(".param-count");
+    if (count) count.textContent = String(active);
+  }
+  syncHeadTierUi();
+}
+
+async function loadHeadTierManifestData() {
+  try {
+    const manifest = await getHeadTierManifest();
+    state.headTierManifest = manifest;
+    state.headTierError = null;
+    registerHeadTierDefinitions(manifest);
+  } catch (error) {
+    console.warn("Head identity tier data unavailable:", error);
+    state.headTierManifest = null;
+    state.headTier = "classic";
+    state.headTierResolved = "classic";
+    state.headTierDimensions = PARAM_COUNTS.head.identity;
+    state.headTierError = "Identity tiers unavailable — using Classic 10D.";
+  }
+}
+
+async function setHeadTier(choice, { updateUrl = true } = {}) {
+  if (!isValidHeadTierChoice(choice) || !state.headTierManifest || !models.face) return false;
+  if (state.headTierChanging) return false;
+  const actual = resolveHeadTier(choice);
+  if (choice === state.headTier && actual === state.headTierResolved && models.face.tier) {
+    syncHeadTierUi();
+    return true;
+  }
+  const previous = { choice: state.headTier, resolved: state.headTierResolved, dimensions: state.headTierDimensions };
+  const token = ++headTierLoadToken;
+  state.headTierChanging = true;
+  state.headTierError = null;
+  const select = $("#head-tier-select");
+  if (select) { select.value = choice; select.disabled = true; }
+  const option = headTierOption(actual);
+  syncHeadTierUi(`Loading ${option.label} · ${option.short} identity data…`);
+  try {
+    const info = await ensureHeadTier(actual, models.face.api, models.face.baseUnpacked, models.face.baseSolver);
+    if (token !== headTierLoadToken) return false;
+    models.face.solver = info.solver;
+    models.face.tier = info;
+    state.headTier = choice;
+    state.headTierResolved = actual;
+    state.headTierDimensions = info.dimensions;
+    state.headTierChanging = false;
+    state.headTierError = null;
+    updateHeadTierVisibility();
+    if (updateUrl) {
+      const url = new URL(location.href);
+      if (choice === "auto") url.searchParams.delete("tier");
+      else url.searchParams.set("tier", choice);
+      history.replaceState(null, "", url.href);
+    }
+    nextSolveAt = 0;
+    return true;
+  } catch (error) {
+    if (token !== headTierLoadToken) return false;
+    console.warn("Head identity tier failed:", error);
+    state.headTierChanging = false;
+    state.headTier = previous.choice;
+    state.headTierResolved = previous.resolved;
+    state.headTierDimensions = previous.dimensions;
+    state.headTierError = `Could not load ${option.label} identity data — kept ${headTierOption(previous.resolved).label}.`;
+    updateHeadTierVisibility();
+    if (select) select.disabled = false;
+    syncHeadTierUi();
+    return false;
+  }
+}
+
 function buildSettings() {
   const scroller = $("#settings-scroll");
   if (!scroller) return;
   scroller.textContent = "";
-  for (const [actor, groups] of Object.entries(PARAM_GROUPS)) {
+  for (const actor of ["head", "body"]) {
+    const groups = parameterGroupsFor(actor);
     const pane = document.createElement("section");
     pane.className = "settings-pane";
     pane.id = `settings-${actor}`;
     pane.dataset.actorPane = actor;
     pane.setAttribute("role", "tabpanel");
     pane.setAttribute("aria-label", `${actor === "head" ? "GNM Head" : "GNM Body"} parameters`);
+    if (actor === "head") pane.appendChild(createHeadTierControl());
     for (const group of groups) {
       const details = document.createElement("details");
       details.className = "param-group";
-      details.open = group.kind === "identity";
+      details.open = group.open ?? group.kind === "identity";
+      if (group.extra) details.dataset.extraTier = "true";
       if (group.tip) details.title = group.tip;
       const summary = document.createElement("summary");
       const title = document.createElement("span");
@@ -408,6 +553,8 @@ function buildSettings() {
       for (const item of group.items) {
         const row = document.createElement("label");
         row.className = "param-row";
+        row.dataset.index = String(item.index);
+        if (group.extra && item.index >= state.headTierDimensions) row.hidden = true;
         const name = document.createElement("span");
         name.className = "param-name";
         name.textContent = item.label;
@@ -433,6 +580,7 @@ function buildSettings() {
     }
     scroller.appendChild(pane);
   }
+  updateHeadTierVisibility();
   setSettingsTab(state.settingsTab, false);
 }
 
@@ -664,6 +812,7 @@ function applyPhotoSuggestion() {
   const identity = suggestion.identity.slice();
   hidePhotoPanel();
   for (let i = 0; i < identity.length; i++) setParameter("head", "identity", i, identity[i]);
+  for (let i = identity.length; i < state.headIdentity.length; i++) setParameter("head", "identity", i, 0);
   syncFaceSettings("head");
   nextSolveAt = 0;
 }
@@ -948,6 +1097,7 @@ async function ensureFaceModel() {
   scenes.face.add(mesh);
   models.face = {
     api, unpacked, solver, mesh, geometry, positions, normals, colors, remap, parts,
+    baseUnpacked: unpacked, baseSolver: solver,
     uvCount, vertexCount: solver.numVertices,
     identity: state.headIdentity,
     expression: new Float32Array(solver.numExpression),
@@ -1338,6 +1488,9 @@ function bindUi() {
     if (!input) return;
     setParameter(input.dataset.actor, input.dataset.kind, input.dataset.index, input.value);
   });
+  $("#settings-scroll")?.addEventListener("change", (event) => {
+    if (event.target?.id === "head-tier-select") setHeadTier(event.target.value);
+  });
   $("#settings-scroll")?.addEventListener("dblclick", (event) => {
     const input = event.target.closest?.("input[data-actor]");
     if (input) setParameter(input.dataset.actor, input.dataset.kind, input.dataset.index, 0);
@@ -1415,6 +1568,13 @@ function debugStats() {
     layout: state.layout,
     shotLabel: SHOTS[state.shot].label,
     look: state.look,
+    headTier: state.headTier,
+    headTierResolved: state.headTierResolved,
+    headTierDimensions: state.headTierDimensions,
+    headTierLabel: headTierOption(state.headTierResolved).label,
+    headTierChanging: state.headTierChanging,
+    headTierError: state.headTierError,
+    headIdentitySlots: state.headIdentity.length,
     clean: state.clean,
     settingsOpen: state.settingsOpen,
     settingsTab: state.settingsTab,
@@ -1481,6 +1641,7 @@ const api = {
   get clean() { return state.clean; },
   get fps() { return state.fps; },
   get settingsOpen() { return state.settingsOpen; },
+  get headTier() { return state.headTierResolved; },
   get error() { return state.fatal || state.cameraError || state.trackerError || state.bodyTrackerError; },
   setMode,
   setShot,
@@ -1491,6 +1652,7 @@ const api = {
   startCamera,
   stopCamera,
   setSettingsOpen,
+  setHeadTier,
   resetParameters,
   syncFaceSettings,
   debug: {
@@ -1542,6 +1704,7 @@ window.__gnmEssence = api;
 async function boot() {
   setupRenderer();
   bindUi();
+  await loadHeadTierManifestData();
   buildSettings();
   setBackground(params.get("bg") || "#000000");
   setShot(state.shot, false);
@@ -1552,6 +1715,11 @@ async function boot() {
   requestAnimationFrame(tick);
   setLoadingDetail("Loading official GNM Body + GNM Head meshes…");
   await Promise.all([ensureBodyModel(), ensureFaceModel()]);
+  if (state.headTierManifest) {
+    const requestedOption = headTierOption(resolveHeadTier(state.headTier));
+    setLoadingDetail(`Loading ${requestedOption.label} · ${requestedOption.short} identity data…`);
+    await setHeadTier(state.headTier, { updateUrl: false });
+  }
   applyLook();
   setLoadingDetail("Preparing the meshes…");
   solveBody(performance.now());

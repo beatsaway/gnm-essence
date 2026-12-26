@@ -124,6 +124,57 @@ for (const [actor, groups] of Object.entries(PARAM_GROUPS)) {
   }
 }
 
+const HEAD_TIER_DEFS = new Map();
+let headTierGroups = [];
+const EXTRA_TIER_GROUPS = [
+  ["head", "Extra head shape"],
+  ["eyes", "Extra eye components"],
+  ["teeth", "Extra teeth & bite"],
+];
+
+/**
+ * Add the optional GNM Head v4 extended identity components (indices 10..252)
+ * to the shared parameter definitions. Core labels/ranges remain untouched.
+ * These definition rows exist for all tiers; the UI hides rows above the
+ * active tier's dimension so values survive tier switches.
+ */
+export function registerHeadTierDefinitions(manifest) {
+  HEAD_TIER_DEFS.clear();
+  const buckets = new Map(EXTRA_TIER_GROUPS.map(([group]) => [group, []]));
+  for (let index = 10; index < manifest.names.length; index++) {
+    const group = manifest.groups[index];
+    const bucket = buckets.get(group);
+    if (!bucket) continue;
+    const name = String(manifest.names[index]);
+    const match = /^([a-z]+)_(\d+)$/.exec(name);
+    const prefix = group === "head" ? "Head" : group === "eyes" ? "Eye" : "Teeth";
+    const label = match ? `${prefix} ${String(Number(match[2]) + 1).padStart(3, "0")}` : name;
+    const definition = { index, label, min: -3, max: 3, step: 0.05 };
+    bucket.push(definition);
+    HEAD_TIER_DEFS.set(index, definition);
+  }
+  headTierGroups = EXTRA_TIER_GROUPS.map(([group, title]) => ({
+    kind: "identity", title, extra: true, open: false, items: buckets.get(group),
+  })).filter((group) => group.items.length);
+}
+
+/** Core groups with the optional extended identity groups inserted before expression controls. */
+export function parameterGroupsFor(actor) {
+  if (actor !== "head" || !headTierGroups.length) return PARAM_GROUPS[actor];
+  const groups = PARAM_GROUPS.head;
+  const expressionStart = groups.findIndex((group) => group.kind === "expression");
+  if (expressionStart < 0) return [...groups, ...headTierGroups];
+  return [
+    ...groups.slice(0, expressionStart),
+    ...headTierGroups,
+    ...groups.slice(expressionStart),
+  ];
+}
+
 export function parameterDefinition(actor, kind, index) {
+  if (actor === "head" && kind === "identity") {
+    const extra = HEAD_TIER_DEFS.get(Number(index));
+    if (extra) return extra;
+  }
   return BY_KEY.get(`${actor}:${kind}:${Number(index)}`) || null;
 }

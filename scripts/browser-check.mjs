@@ -160,28 +160,44 @@ try {
   assert.equal(await client.evaluate("document.getElementById('stage').getBoundingClientRect().width < window.innerWidth"), true, "canvas yields room to the drawer");
   assert.equal(s.views.length, 2);
   assert.equal(s.views[1].y, 0, "Both stays side-by-side with the drawer open on desktop");
+  assert.equal(s.headTier, "auto", "Head identity detail defaults to Auto");
+  assert.ok(["balanced", "classic"].includes(s.headTierResolved), "Auto resolves to Balanced or Classic for this device");
+  assert.equal(s.headIdentitySlots, 253, "all 253 Head identity slots are kept in memory");
+  assert.equal(s.headTierError, null);
   const settingsOverview = JSON.parse(await client.evaluate(`JSON.stringify((()=>{
     const all = [...document.querySelectorAll('#settings-scroll input')];
     const count = (actor, kind) => all.filter((input) => input.dataset.actor === actor && input.dataset.kind === kind).length;
+    const identityInputs = all.filter((input) => input.dataset.actor === 'head' && input.dataset.kind === 'identity');
+    const visibleHeadIdentity = identityInputs.filter((input) => !input.closest('.param-row').hidden && !input.closest('.param-group').hidden).length;
+    const headGroups = [...document.querySelectorAll('#settings-head details')];
     return {
       all: all.length,
       counts: {
         head: { identity: count('head', 'identity'), expression: count('head', 'expression') },
         body: { identity: count('body', 'identity'), expression: count('body', 'expression') },
       },
+      visibleHeadIdentity,
       visible: [...document.querySelectorAll('[data-actor-pane]')].filter((pane) => !pane.hidden).map((pane) => pane.dataset.actorPane),
-      headGroups: [...document.querySelectorAll('#settings-head details')].map((group) => group.querySelector('summary').textContent),
+      headGroups: headGroups.filter((group) => !group.hidden).map((group) => group.querySelector('summary').textContent),
+      headGroupTotal: headGroups.length,
       bodyGroups: [...document.querySelectorAll('#settings-body details')].map((group) => group.querySelector('summary').textContent),
+      tierValue: document.getElementById('head-tier-select')?.value,
+      tierOptions: [...(document.getElementById('head-tier-select')?.options || [])].map((option) => option.value),
     };
   })())`));
   console.log("Settings drawer:", JSON.stringify(settingsOverview));
-  assert.equal(settingsOverview.all, 89);
+  assert.equal(settingsOverview.all, 332, "all Head/expression/Body inputs exist");
   assert.deepEqual(settingsOverview.counts, {
-    head: { identity: 10, expression: 21 }, body: { identity: 42, expression: 16 },
+    head: { identity: 253, expression: 21 }, body: { identity: 42, expression: 16 },
   });
+  assert.equal(settingsOverview.visibleHeadIdentity, s.headTierDimensions, "only the active Head identity tier rows are visible");
   assert.deepEqual(settingsOverview.visible, ["head"]);
-  assert.equal(settingsOverview.headGroups.length, 8);
+  assert.equal(settingsOverview.headGroupTotal, 11, "core identity + extra identity groups + expression groups exist");
+  assert.ok(settingsOverview.headGroups.includes("Head shape5"));
+  assert.ok(settingsOverview.headGroups.includes("Left eye5"));
   assert.equal(settingsOverview.bodyGroups.length, 6);
+  assert.equal(settingsOverview.tierValue, "auto");
+  assert.deepEqual(settingsOverview.tierOptions, ["auto", "classic", "balanced", "high", "studio"]);
   await shot("gnm-settings-head.png");
   await client.evaluate("document.querySelector('[data-settings-tab=\"body\"]').click(); true");
   await sleep(300);
@@ -200,10 +216,60 @@ try {
   })()`));
   const parameterState = async () => JSON.parse(await client.evaluate("JSON.stringify(__gnmEssence.debug.parameters())"));
   const settingsMotion = async () => JSON.parse(await client.evaluate("JSON.stringify(__gnmEssence.debug.motion())"));
+  let slider;
+
+  // 1b2. GNM Head identity detail tiers: lazy official rows, active-row counts,
+  // extended identity deformation and values surviving tier switches.
+  await client.evaluate("document.querySelector('[data-settings-tab=\"head\"]').click(); true");
+  await sleep(200);
+  const visibleHeadIdentityCount = async () => Number(await client.evaluate("[...document.querySelectorAll('#settings-scroll input[data-actor=\"head\"][data-kind=\"identity\"]')].filter((input) => !input.closest('.param-row').hidden && !input.closest('.param-group').hidden).length"));
+  const changeHeadTier = async (choice, dimensions, resolved = choice) => {
+    await client.evaluate(`(()=>{const select=document.getElementById('head-tier-select');select.value=${JSON.stringify(choice)};select.dispatchEvent(new Event('change',{bubbles:true}));return true;})()`);
+    await client.waitFor(`(()=>{const stat=__gnmEssence.debug.stats();return stat.headTier === ${JSON.stringify(choice)} && stat.headTierResolved === ${JSON.stringify(resolved)} && stat.headTierDimensions === ${dimensions} && stat.headTierChanging === false;})()`, 180000);
+    await sleep(500);
+    return stats();
+  };
+  await client.evaluate("__gnmEssence.debug.snapshot(); true");
+  await sleep(100);
+  let tierState = await changeHeadTier("classic", 10);
+  let tierMotion = await settingsMotion();
+  assert.equal(tierMotion.face.max, 0, "Classic 10D with zero extras leaves the classic geometry unchanged");
+  assert.equal(await visibleHeadIdentityCount(), 10);
+  assert.equal(await client.evaluate("document.querySelectorAll('#settings-head .param-group[data-extra-tier=\"true\"]:not([hidden])').length"), 0);
+  tierState = await changeHeadTier("high", 96);
+  tierMotion = await settingsMotion();
+  assert.equal(tierMotion.face.max, 0, "High 96D adds zero-valued rows without changing geometry");
+  assert.equal(await visibleHeadIdentityCount(), 96);
+  tierState = await changeHeadTier("studio", 253);
+  tierMotion = await settingsMotion();
+  assert.equal(tierMotion.face.max, 0, "Full 253D adds zero-valued rows without changing geometry");
+  assert.equal(await visibleHeadIdentityCount(), 253);
+  assert.equal(tierState.headTierDimensions, 253);
+  assert.equal(tierState.headTierError, null);
+  await client.evaluate("__gnmEssence.debug.snapshot(); true");
+  await sleep(100);
+  slider = await setSlider("head", "identity", 11, 1);
+  assert.deepEqual(slider, { value: "1", shown: "1.00", label: "Head 006" });
+  await sleep(600);
+  const extendedMoved = await settingsMotion();
+  console.log("Full 253D extended Head 006:", JSON.stringify(extendedMoved.face));
+  assert.ok(extendedMoved.face.max > 0.001 && extendedMoved.face.changed > 1000, "official extended Head identity row deforms the mesh");
+  assert.equal((await parameterState()).head.identity[11], 1);
+  await shot("gnm-head-tier-253d.png");
+  tierState = await changeHeadTier("classic", 10);
+  assert.equal(await visibleHeadIdentityCount(), 10);
+  assert.equal((await parameterState()).head.identity[11], 1, "extended Head value survives switching down to Classic");
+  assert.equal(await client.evaluate("document.querySelector('#settings-scroll input[data-actor=\"head\"][data-kind=\"identity\"][data-index=\"11\"]').closest('.param-row').hidden"), true);
+  await client.evaluate("document.getElementById('settings-reset').click(); true");
+  await sleep(250);
+  assert.equal((await parameterState()).head.identity[11], 0, "Reset clears extended Head identity rows too");
+  tierState = await changeHeadTier("balanced", 32);
+  assert.equal(await visibleHeadIdentityCount(), 32);
+  console.log("Head identity tiers: Classic 10D → High 96D → Full 253D → Classic → Balanced 32D; extended row deformation and persistence verified");
 
   // Head identity: real GNM Head identity vector writes deform the standalone Head.
   await client.evaluate("document.querySelector('[data-settings-tab=\"head\"]').click(); document.querySelector('[data-settings-tab=\"head\"]').blur(); __gnmEssence.debug.snapshot(); true");
-  let slider = await setSlider("head", "identity", 0, 2);
+  slider = await setSlider("head", "identity", 0, 2);
   assert.deepEqual(slider, { value: "2", shown: "2.00", label: "Head PC 1" });
   await sleep(500);
   let settingsMoved = await settingsMotion();
@@ -275,10 +341,11 @@ try {
   settingsMoved = await settingsMotion();
   assert.equal((await stats()).settingsTab, "head", "Body → Head switches to the Head tab");
   assert.deepEqual(synced.body.identity.slice(24, 34).map((value) => Number(value.toFixed(2))), syncBodyFace, "Body → Head keeps the source Body Face build");
-  assert.deepEqual(synced.head.identity.map((value) => Number(value.toFixed(2))), [-0.05, -0.05, 0.1, -0.1, -0.3, 0, 0, 0, 0, 0], "Body Face build maps through the fitted matrix into Head identity");
+  assert.deepEqual(synced.head.identity.slice(0, 10).map((value) => Number(value.toFixed(2))), [-0.05, -0.05, 0.1, -0.1, -0.3, 0, 0, 0, 0, 0], "Body Face build maps through the fitted matrix into Head identity");
+  assert.ok(synced.head.identity.slice(10).every((value) => value === 0), "Body → Head zeroes extended Head identity it cannot estimate");
   assert.equal(synced.head.expression[10], 3, "Body expression maps back into Head expression");
   assert.ok(settingsMoved.face.max > 0.001 && settingsMoved.face.changed > 1000, "Body → Head sync deforms the GNM Head mesh");
-  console.log("Face sync Body → Head:", JSON.stringify({ headIdentity: synced.head.identity, headExpression10: synced.head.expression[10], motion: settingsMoved.face }));
+  console.log("Face sync Body → Head:", JSON.stringify({ headIdentity: synced.head.identity.slice(0, 10), headSlots: synced.head.identity.length, headExpression10: synced.head.expression[10], motion: settingsMoved.face }));
 
   await client.evaluate("__gnmEssence.resetParameters(); true");
   await sleep(200);
@@ -352,12 +419,13 @@ try {
   const snapToStep = (value) => Number((Math.round((Math.max(-3, Math.min(3, value)) + 3) / 0.05) * 0.05 - 3).toFixed(4));
   const expectedHead = photoSuggestion.identity.map(snapToStep);
   const expectedBody = FACE_SYNC.headToBody.map((row) => snapToStep(row.reduce((sum, weight, i) => sum + weight * expectedHead[i], 0)));
-  assert.deepEqual(photoParams.head.identity.map((value) => Number(value.toFixed(4))), expectedHead, "photo sets the snapped Head identity");
+  assert.deepEqual(photoParams.head.identity.slice(0, 10).map((value) => Number(value.toFixed(4))), expectedHead, "photo sets the snapped Head identity");
+  assert.ok(photoParams.head.identity.slice(10).every((value) => value === 0), "photo Apply zeroes extended Head identity rows it does not estimate");
   assert.deepEqual(photoParams.body.identity.slice(24, 34).map((value) => Number(value.toFixed(4))), expectedBody, "photo auto-maps Head identity into Body Face build");
   const photoMoved = await settingsMotion();
   assert.ok(photoMoved.face.max > 0.001 && photoMoved.face.changed > 1000, "photo identity deforms the GNM Head");
   assert.ok(photoMoved.body.max > 0.001 && photoMoved.body.changed > 1000, "photo auto-sync deforms the GNM Body");
-  console.log("Photo applied:", JSON.stringify({ head: photoParams.head.identity, bodyFace: photoParams.body.identity.slice(24, 34), motion: photoMoved }));
+  console.log("Photo applied:", JSON.stringify({ head: photoParams.head.identity.slice(0, 10), headSlots: photoParams.head.identity.length, bodyFace: photoParams.body.identity.slice(24, 34), motion: photoMoved }));
   await client.evaluate("__gnmEssence.resetParameters(); true");
   await sleep(200);
 

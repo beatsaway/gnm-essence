@@ -15,3 +15,12 @@ Head adapter. They are unchanged from Google's published browser bundle.
 
 Local Three.js r134 scripts are in `../../vendor/` (three.js, OrbitControls and
 GLTFLoader, all MIT, copied from the jsDelivr npm package `three@0.134.0`).
+
+## Optional identity tiers
+
+`identity-tiers/` adds the full official GNM Head v4 linear identity basis as
+lazily loaded extra rows (22 + 64 + 157 = 243 extra rows, appended after the
+browser bundle's classic ten). Source: official GNM Head v4 weights
+(`google/gnm-v4`, Apache-2.0), prepared by the local `gnm_with_pics` Studio
+build. See `identity-tiers/README.md` for the row layout. No local sculpt/detail
+rows are included; these assets only extend identity.

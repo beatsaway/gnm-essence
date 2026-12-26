@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Minimal GNM Body + GNM Face mocap viewer: shared 0–9 camera angles, F layouts, GNM parameter Settings with drag-drop one-photo Head suggestions + auto Body sync, Hold reset comparison, raw blue or procedural Skin look, real Pose/Hand arm tracking, OBS ready.",
+  "description": "Minimal GNM Body + GNM Face mocap viewer: shared 0–9 camera angles, F layouts, GNM parameter Settings with Classic→Full 253D Head identity tiers, drag-drop one-photo Head suggestions + auto Body sync, Hold reset comparison, raw blue or procedural Skin look, real Pose/Hand arm tracking, OBS ready.",
   "scripts": {
     "start": "node serve.mjs",
     "test": "node scripts/browser-check.mjs"

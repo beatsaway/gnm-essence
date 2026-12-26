@@ -6,7 +6,7 @@ A small standalone viewer for recording **GNM Body and GNM Face geometry** with 
 
 ![GNM Essence — blue Body raising tracked arms with blue Face close-up](tests/artifacts/gnm-body-face-blue-tracked.png)
 
-More captures: [Skin look](tests/artifacts/gnm-body-face-skin.png) · [blue Face](tests/artifacts/gnm-face-blue.png) · [tracked arms, body layout](tests/artifacts/gnm-body-blue-tracked.png) · [0–9 angle sheet](tests/artifacts/gnm-shots-0-9.png) · [portrait split](tests/artifacts/gnm-body-face-blue-portrait.png) · [compact header](tests/artifacts/gnm-essence-ui.png) · [Settings Head](tests/artifacts/gnm-settings-head.png) · [Settings Body](tests/artifacts/gnm-settings-body.png) · [Photo reveal panel](tests/artifacts/gnm-photo-panel.png) · [Photo applied to Head + Body](tests/artifacts/gnm-photo-applied.png)
+More captures: [Skin look](tests/artifacts/gnm-body-face-skin.png) · [blue Face](tests/artifacts/gnm-face-blue.png) · [tracked arms, body layout](tests/artifacts/gnm-body-blue-tracked.png) · [0–9 angle sheet](tests/artifacts/gnm-shots-0-9.png) · [portrait split](tests/artifacts/gnm-body-face-blue-portrait.png) · [compact header](tests/artifacts/gnm-essence-ui.png) · [Settings Head](tests/artifacts/gnm-settings-head.png) · [Settings Body](tests/artifacts/gnm-settings-body.png) · [Head Full · 253D](tests/artifacts/gnm-head-tier-253d.png) · [Photo reveal panel](tests/artifacts/gnm-photo-panel.png) · [Photo applied to Head + Body](tests/artifacts/gnm-photo-applied.png)
 
 ## Layout and camera angles are separate
 
@@ -49,7 +49,7 @@ Click **Settings** or press **`S`**. The right-hand drawer has **Head** and **Bo
 
 The controls are the official browser-bundle interactive parameter sets, using the official labels and ranges:
 
-- **Head (31 controls)** — identity: Head shape PC 1–5, Teeth PC 1–3, Eyeball PC 1–2. Expression offsets: Left eye 1–5, Right eye 1–5, Lower face 1–5, Tongue 1–4 + Tongue mean, Pupil dilation.
+- **Head** — identity: classic 10 controls (Head shape PC 1–5, Teeth PC 1–3, Eyeball PC 1–2), optionally expanded to 32 / 96 / 253 official identity components with the **Identity detail** selector below. Expression offsets: Left eye 1–5, Right eye 1–5, Lower face 1–5, Tongue 1–4 + Tongue mean, Pupil dilation (21 controls).
 - **Body (58 controls)** — identity: Skeleton PC 1–8, Bone scale (spine/neck/shoulder/upper arm/forearm/hip/thigh/shin length), Body build PC 1–8, Face build PC 1–10, Hands PC 1–8. Expression offsets: left/right eye 1–4, lower face 1–5, Tongue mean, Tongue 1, Pupils.
 - Typical range is **−3…3** in **0.05** steps; Head **Tongue mean** uses the official **−0.5…1.5** range.
 - **Identity sliders write the solver's identity vector directly** — changing Head shape deforms the GNM Head; changing Body build / Face build / Bone scale / Hand PCs deforms GNMBody. Head and Body identity vectors are separate.
@@ -58,14 +58,31 @@ The controls are the official browser-bundle interactive parameter sets, using t
 
 Head/Body parameter values and counts are available through the debug surface below (`debug.parameters()`, `debug.setParameter(...)`, `debug.resetParameters(...)`).
 
+#### Head identity detail tiers
+
+At the top of the **Head** tab, **Identity detail** chooses how many official **GNM Head v4** linear identity components the Head solver uses. The original browser bundle's ten controls stay first; extra official rows are appended in official order and loaded lazily only when needed:
+
+| Choice | Active identity components | Composition | Extra data |
+|---|---:|---|---:|
+| **Auto** (default) | resolves per device | Balanced on normal devices, Classic on low-memory devices | resolved tier |
+| **Classic · 10D** | 10 | 5 head + 3 teeth + 2 eyes (original browser subset) | none |
+| **Balanced · 32D** | 32 | 26 head + 3 eyes + 3 teeth | +2.35 MB (22 rows) |
+| **High · 96D** | 96 | 90 head + 3 eyes + 3 teeth | +9.20 MB total (86 extra rows) |
+| **Full · 253D** | 253 | 170 head + 3 eyes + 80 teeth | +26.00 MB total (243 extra rows) |
+
+- The first ten slots are identical to the classic vector, so older 10-value inputs remain valid zero-padded prefixes. All **253 identity slots stay in memory**; switching to a lower tier only hides the rows above its active count (their values are preserved), and switching back shows them again. **Reset** clears all 253.
+- Extended controls appear in collapsed groups **Extra head shape** (165 at Full), **Extra eye components** (1), and **Extra teeth & bite** (77), named from the official identity rows (e.g. Head 006, Eye 003, Teeth 004) with the same −3…3 / 0.05 range. The tier status line shows how many identity components are active.
+- Tier batches come from the official GNM Head v4 weights (Apache-2.0); the manifest is about 72 KB and the three int16 row binaries total 26 MB. Only the batches required for the chosen tier are fetched. Full 253D is the heaviest solver option; expect slower Head solving than Classic.
+- **Full tier is Head-only.** Photo suggestions still estimate only the core 10 identity values (5 head-shape + 2 eyeball PCs), and Face sync maps only the classic ten into Body Face build; extended Head identity rows are not mapped to Body. A proper photo → full 253 identity fit needs Google's separate Python/JAX [GNM Prediction](https://github.com/google/GNM/blob/main/gnm/prediction/README.md) stack (not part of this static viewer).
+
 #### Face sync ≈
 
 The row above the sliders has two best-effort transfer buttons. They **overwrite** the destination values and switch to that tab so you can see what changed:
 
-- **`Body → Head`** — takes the ten **Body Face build** PCs, maps them through a fitted 10×10 matrix into all ten **Head identity** values (Head shape, Teeth, Eyeballs), and copies Body expression offsets into Head expression offsets using the same index/gain mapping as mocap. Head-only expression components are zeroed.
-- **`Head → Body`** — takes the ten **Head identity** values, maps them through the fitted inverse 10×10 matrix into **Body Face build PC 1–10**, and copies Head expression offsets into Body expression offsets. Skeleton, Bone scale, Body build and Hands are not touched.
+- **`Body → Head`** — takes the ten **Body Face build** PCs, maps them through a fitted 10×10 matrix into the ten **core Head identity** values (Head shape, Teeth, Eyeballs), and copies Body expression offsets into Head expression offsets using the same index/gain mapping as mocap. Head-only expression components and all extended Head identity rows are zeroed.
+- **`Head → Body`** — takes the first ten (classic) **Head identity** values, maps them through the fitted inverse 10×10 matrix into **Body Face build PC 1–10**, and copies Head expression offsets into Body expression offsets. Skeleton, Bone scale, Body build and Hands are not touched. Extended 11–253 Head identity rows are ignored by this Body mapping.
 
-**This is approximate, not an exact identity transfer.** GNM Head and Body are separate models with different identity bases: Head has 10 identities (5 skin + 3 teeth + 2 eyes), while Body's face subset is 10 Face-build PCs from a different basis. The matrices were fitted offline from matched skin-vertex displacements of both official solvers; the spaces overlap weakly (residuals remain large), so synced faces will be related rather than identical. Body has no Face-build counterpart for Head teeth/eyeballs, so `Body → Head` sets those Head identity components to 0. It is a convenient best-effort starting point — keep adjusting the destination sliders if needed. Values stay session-only; **Reset** clears both models.
+**This is approximate, not an exact identity transfer.** Even at Full 253D, this sync maps only the classic ten Head identity components — extended 11–253 Head identity rows stay Head-only. GNM Head and Body are separate models with different identity bases; Body's face subset is ten Face-build PCs from a different basis. The matrices were fitted offline from matched skin-vertex displacements of both official solvers; the spaces overlap weakly (residuals remain large), so synced faces will be related rather than identical. Body has no Face-build counterpart for Head teeth/eyeballs, so `Body → Head` sets those Head identity components and all extended rows to 0. It is a convenient best-effort starting point — keep adjusting the destination sliders if needed. Values stay session-only; **Reset** clears both models.
 
 #### Photo → GNM Head + Body
 
@@ -74,9 +91,9 @@ Open **Settings**, then click **Upload photo** in the highlighted **Photo → GN
 1. The image is decoded, resized to a maximum 1280 px side, and passed to a dedicated **IMAGE-mode MediaPipe Face Landmarker** created lazily from the same local `face_landmarker.task` model. Live webcam tracking is separate and unaffected.
 2. Exactly one face must be found. No face, multiple faces, a face that is too small or turned too far, or a photo that cannot be decoded shows a plain error in the panel; nothing is applied.
 3. From the 478 landmarks, seven damped proportions become seven shape macro bars: **Face length, Face width, Jaw & chin, Cheeks & brow, Nose & profile, Eye spacing, Eye size**. These use the same formulas/reference pivots/weights as the local GNM Studio `webcam-scan.js` (suggestions are damped to ±68%).
-4. The panel shows the photo preview and the seven suggestion bars. **Apply to Head + Body** is enabled only after a valid analysis. It overwrites all ten GNM Head identity values with the snapped (0.05-step) suggestion, then immediately runs the **Head → Body** sync: Body Face build PC 1–10 and expression offsets are updated too. The drawer switches to the **Body** tab so you can see the mapped values. **Choose photo** retries; the panel’s **×** hides it without applying. Dragging a photo onto the upload row also reveals the panel automatically. Nothing is changed until you press Apply.
+4. The panel shows the photo preview and the seven suggestion bars. **Apply to Head + Body** is enabled only after a valid analysis. It overwrites the ten core GNM Head identity values with the snapped (0.05-step) suggestion, zeroes any extended Head identity rows (the photo does not estimate them), then immediately runs the **Head → Body** sync from the core ten: Body Face build PC 1–10 and expression offsets are updated too. The drawer switches to the **Body** tab so you can see the mapped values. **Choose photo** retries; the panel’s **×** hides it without applying. Dragging a photo onto the upload row also reveals the panel automatically. Nothing is changed until you press Apply.
 
-This is an **approximate styling suggestion, not biometric identification or a faithful face reconstruction**. A single 2D photo cannot recover reliable 3D identity: lighting, lens, perspective, pose, expression, glasses and hair can all affect proportions. The suggestion changes the five head-shape PCs and two eyeball PCs; teeth PCs stay zero. The automatic Body mapping inherits the face-sync approximation (and only changes Body Face build + expression). Values are session-only; use **Reset** or a reload for neutral.
+This is an **approximate styling suggestion, not biometric identification or a faithful face reconstruction**. A single 2D photo cannot recover reliable 3D identity: lighting, lens, perspective, pose, expression, glasses and hair can all affect proportions. The suggestion changes the five core head-shape PCs and two eyeball PCs; teeth PCs and all extended-tier identity components stay zero. The automatic Body mapping inherits the face-sync approximation (and only changes Body Face build + expression). Values are session-only; use **Reset** or a reload for neutral.
 
 #### Hold reset — compare with neutral
 
@@ -105,6 +122,7 @@ Click **Start camera** and allow webcam access once. The state dot turns blue wh
 | Parameter | Values | Meaning |
 |---|---|---|
 | `view` | `0`–`9` | shared camera angle (default `0` Front) |
+| `tier` | `auto` (default), `classic`, `balanced`, `high`, `studio` | GNM Head identity detail: Auto, Classic 10D, Balanced 32D, High 96D, or Full 253D (`studio`) |
 | `layout` | `both` (default), `face`, `body` | which layout to show |
 | `look` | `blue` (default), `skin` | raw blue material or procedural Skin look |
 | `clean` | `1` | hide header and cursor; show only the canvas (a Start camera button remains until live) |
@@ -207,7 +225,8 @@ Needs Node 22+ recommended (tested on Node 26; built-in WebSocket) and Chrome or
 - all **ten angle keys `0`–`9`** via actual key events: both panels use the chosen yaw/elevation and Both layout remains unchanged;
 - **`F` cycles layout** Both → Face → Body → Both while keeping angle 0, and the layout button text tracks it;
 - **Skin look**: both meshes switch to vertex-coloured `gnm-skin-look`, both colour attributes exist, palette present; `T` returns to blue;
-- **Settings drawer** via the real header button: 89 sliders = Head 10 identity + 21 expression, Body 42 identity + 16 expression; Head/Body tabs; full-width header stays, canvas yields room, Both remains side-by-side on desktop;
+- **Settings drawer** via the real header button: 332 parameter inputs exist = Head 253 identity slots + 21 expression, Body 42 identity + 16 expression; default Head tier Auto resolves on this machine to Balanced 32D with 32 active Head identity rows and 10 visible Head groups; Head/Body tabs; full-width header stays, canvas yields room, Both remains side-by-side on desktop;
+- **Head identity detail tiers** via the actual selector: options Auto / Classic 10D / Balanced 32D / High 96D / Full 253D; Classic 10D, High 96D, and Full 253D activate 10, 96 and 253 identity rows; zero-valued extra rows leave geometry unchanged; at Full, official extended slider **Head 006** (index 11) moves 18,434 vertices; switching down to Classic hides that row while preserving its value; Reset clears it; Balanced 32D is restored for the rest of the check;
 - Head identity PC 1 moves all 18,437 Head vertices (max ≈ 1.73 cm); Head expression offset moves 6,418 Head vertices; Body identity PC moves 30k+ Body vertices and leaves the separate Head untouched (0 change); Body expression offset moves 30k+ Body vertices; Reset returns all four vectors to zero; Esc closes and S toggles;
 - **Face-only zoom** reports `faceZoom = 1.22` in the Face layout and `1` in Both/Body, with all ten shared angles unchanged;
 - **Face sync buttons**: `Head → Body` maps a known Head test shape to the expected quantized Body Face-build values and Body expression offset and moves 30k+ Body vertices; `Body → Head` maps a known Body Face-build test vector to known non-zero Head identity values and Head expression and moves all 18,437 Head vertices; Reset afterwards returns both to neutral;
@@ -218,7 +237,7 @@ Needs Node 22+ recommended (tested on Node 26; built-in WebSocket) and Chrome or
 - clean **autostart** URL works for OBS-style use;
 - portrait Both becomes body-top / face-bottom (800×1340 test).
 
-The check writes the screenshots in `tests/artifacts/`, including the [0–9 angle sheet](tests/artifacts/gnm-shots-0-9.png), [Skin look](tests/artifacts/gnm-body-face-skin.png), [Settings Head](tests/artifacts/gnm-settings-head.png), [Settings Body](tests/artifacts/gnm-settings-body.png), [Photo reveal panel](tests/artifacts/gnm-photo-panel.png), [Photo applied](tests/artifacts/gnm-photo-applied.png), and [tracked arms](tests/artifacts/gnm-body-face-blue-tracked.png). The fake camera is a test pattern; injected expression + Pose/Hand landmarks are what prove the solver path. Live app frames use the same downstream `applyMocapValues`, `retargetBody`, and GNMBody solve functions.
+The check writes the screenshots in `tests/artifacts/`, including the [0–9 angle sheet](tests/artifacts/gnm-shots-0-9.png), [Skin look](tests/artifacts/gnm-body-face-skin.png), [Settings Head](tests/artifacts/gnm-settings-head.png), [Settings Body](tests/artifacts/gnm-settings-body.png), [Head Full 253D](tests/artifacts/gnm-head-tier-253d.png), [Photo reveal panel](tests/artifacts/gnm-photo-panel.png), [Photo applied](tests/artifacts/gnm-photo-applied.png), and [tracked arms](tests/artifacts/gnm-body-face-blue-tracked.png). The fake camera is a test pattern; injected expression + Pose/Hand landmarks are what prove the solver path. Live app frames use the same downstream `applyMocapValues`, `retargetBody`, and GNMBody solve functions.
 
 Manual real-photo QA (not part of `npm test`, since the photos are not vendored): two public hands-raised photos were run through the actual local Pose + Hand models. Both returned 33 landmarks; the webcam-style upper-body photo returned one Hand. Its raised hand mapped to `l_arm_lift ≈ 52.5`, `l_elbow ≈ 105`, while the hiker with both arms up mapped both to `arm_lift = 92`. This confirms live Pose results are now being read and drive the Body rather than being silently dropped.
 
@@ -231,6 +250,7 @@ Manual real-photo QA (not part of `npm test`, since the photos are not vendored)
 | `src/body-tracker.js` | MediaPipe Pose + Hand landmarkers and conservative `retargetBody` arm/elbow/finger mapper |
 | `src/gnm-look.js` | procedural Skin-look vertex colours for GNM Body and GNM Head |
 | `src/gnm-params.js` | official GNM Head/Body parameter labels, groups and ranges, plus the fitted face-sync approximation matrices |
+| `src/gnm-head-tiers.js` | lazy GNM Head v4 identity tiers (Classic 10D → Balanced 32D → High 96D → Full 253D) and expanded GNMSolver construction |
 | `src/photo-identity.js` | photo landmark metrics → seven damped shape macros → ten GNM Head identity values (adapted from local GNM Studio's scanner) |
 | `src/config.js`, `src/pose.js`, `src/head-body-driver.js` | semantic expression projection, head-pose smoothing and head→body gesture helpers adapted from local `gnm_v4` |
 | `serve.mjs` | zero-dependency localhost static server (default port 8130) |
@@ -238,7 +258,7 @@ Manual real-photo QA (not part of `npm test`, since the photos are not vendored)
 | `scripts/browser-check.mjs`, `scripts/cdp.mjs` | dependency-free headless integration test |
 | `tests/artifacts/` | generated screenshots and the 0–9 shared-angle sheet |
 | `assets/models/body/` | official GNM Body v4.0 browser data + `GNMBodySolver` + Apache-2.0 licence |
-| `assets/models/head/` | official GNM Head v4 browser data + `GNMSec5Demo` |
+| `assets/models/head/` | official GNM Head v4 browser data + `GNMSec5Demo`, plus `identity-tiers/` with the official extended-row manifest and 22/64/157-row binaries (26 MB lazy) |
 | `assets/vendor/three.min.js` | Three.js r134 (MIT; licence alongside) |
 | `assets/mediapipe/` | MediaPipe Tasks Vision 0.10.18 bundle/WASM + local `face_landmarker.task`, `pose_landmarker_lite.task`, `hand_landmarker.task` (Apache-2.0) |
 
@@ -252,13 +272,14 @@ __gnmEssence.setLayout("body");     // both | face | body (F cycles)
 __gnmEssence.cycleLayout();
 __gnmEssence.setLook("skin");       // blue | skin (T)
 __gnmEssence.setSettingsOpen(true); // Settings button (S); false closes
+await __gnmEssence.setHeadTier("studio"); // auto | classic | balanced | high | studio (253D)
 __gnmEssence.debug.parameters();     // { head: {identity, expression}, body: {...} }
 __gnmEssence.debug.setParameter("head", "identity", 0, 1.5); // actor, kind, index, value
 __gnmEssence.debug.resetParameters();// all GNM identity/expression values → 0
 __gnmEssence.syncFaceSettings("head"); // Head → Body; "body" = Body → Head (approximate)
 __gnmEssence.setClean(true);
 __gnmEssence.startCamera();
-__gnmEssence.debug.stats();         // shot/layout/look, views, counts, bodyTracked, FPS
+__gnmEssence.debug.stats();         // shot/layout/look, views, counts, Head tier, bodyTracked, FPS
 __gnmEssence.debug.applyMocap({     // deterministic face/head vector for N seconds
   jawOpen: 0.65, mouthSmileLeft: 0.85, mouthSmileRight: 0.85,
 }, [4, 18, 3], 8, true);
