@@ -59,9 +59,13 @@ const state = {
   lashStyle: DEFAULT_LASH_OPTIONS.style,
   lashDensity: DEFAULT_LASH_OPTIONS.density,
   lashLower: DEFAULT_LASH_OPTIONS.lower,
+  lashArc: DEFAULT_LASH_OPTIONS.arc,
   browLength: DEFAULT_BROW_OPTIONS.length,
   browStyle: DEFAULT_BROW_OPTIONS.style,
   browDensity: DEFAULT_BROW_OPTIONS.density,
+  browScaleX: DEFAULT_BROW_OPTIONS.scaleX,
+  browScaleY: DEFAULT_BROW_OPTIONS.scaleY,
+  browAngle: DEFAULT_BROW_OPTIONS.angle,
   groomOpen: false,
   groomTab: "lashes",
   cameraOn: false,
@@ -298,11 +302,25 @@ function setLashes(on, updateUrl = true) {
 }
 
 function lashOptions() {
-  return { length: state.lashLength, style: state.lashStyle, density: state.lashDensity, lower: state.lashLower };
+  return { length: state.lashLength, style: state.lashStyle, density: state.lashDensity, lower: state.lashLower, arc: state.lashArc };
 }
 
 function browOptions() {
-  return { length: state.browLength, style: state.browStyle, density: state.browDensity };
+  return {
+    length: state.browLength, style: state.browStyle, density: state.browDensity,
+    scaleX: state.browScaleX, scaleY: state.browScaleY, angle: state.browAngle,
+  };
+}
+
+function browPaintOptions() {
+  return { scaleX: state.browScaleX, scaleY: state.browScaleY, angle: state.browAngle };
+}
+
+function refreshHeadBrowPaint() {
+  const model = models.face;
+  if (!model) return;
+  paintHeadSkin(model.unpacked, model.colors.array, { brow: browPaintOptions() });
+  model.colors.needsUpdate = true;
 }
 
 function updateGroomRigs() {
@@ -315,12 +333,16 @@ function syncGroomControls() {
   const setChecked = (id, value) => { const input = $(`#${id}`); if (input) input.checked = !!value; };
   const setText = (id, value) => { const output = $(`#${id}`); if (output) output.textContent = String(value); };
   setValue("lash-length", state.lashLength); setText("lash-length-out", state.lashLength.toFixed(2));
+  setValue("lash-arc", state.lashArc); setText("lash-arc-out", state.lashArc.toFixed(2));
   setValue("lash-style", state.lashStyle);
   setValue("lash-density", state.lashDensity); setText("lash-density-out", state.lashDensity);
   setChecked("lash-lower", state.lashLower);
   setValue("brow-length", state.browLength); setText("brow-length-out", state.browLength.toFixed(2));
   setValue("brow-style", state.browStyle);
   setValue("brow-density", state.browDensity); setText("brow-density-out", state.browDensity);
+  setValue("brow-width", state.browScaleX); setText("brow-width-out", state.browScaleX.toFixed(2));
+  setValue("brow-height", state.browScaleY); setText("brow-height-out", state.browScaleY.toFixed(2));
+  setValue("brow-angle", state.browAngle); setText("brow-angle-out", `${state.browAngle}°`);
   for (const tab of document.querySelectorAll("[data-groom-tab]")) {
     tab.setAttribute("aria-selected", tab.dataset.groomTab === state.groomTab ? "true" : "false");
   }
@@ -352,29 +374,36 @@ function applyGroomControl(input) {
   const number = Number(input.value);
   switch (input.id) {
     case "lash-length": state.lashLength = Math.max(0.5, Math.min(1.6, number)); break;
+    case "lash-arc": state.lashArc = Math.max(0.2, Math.min(1, number)); break;
     case "lash-style": state.lashStyle = LASH_STYLE_OPTIONS.some((option) => option.id === input.value) ? input.value : "natural"; break;
     case "lash-density": state.lashDensity = Math.max(10, Math.min(80, Math.round(number))); break;
     case "lash-lower": state.lashLower = !!input.checked; break;
     case "brow-length": state.browLength = Math.max(0.5, Math.min(1.6, number)); break;
     case "brow-style": state.browStyle = BROW_STYLE_OPTIONS.some((option) => option.id === input.value) ? input.value : "natural"; break;
     case "brow-density": state.browDensity = Math.max(0, Math.min(180, Math.round(number))); break;
+    case "brow-width": state.browScaleX = Math.max(0.7, Math.min(1.3, number)); break;
+    case "brow-height": state.browScaleY = Math.max(0.7, Math.min(1.3, number)); break;
+    case "brow-angle": state.browAngle = Math.max(-20, Math.min(20, Math.round(number))); break;
     default: return;
   }
   updateGroomRigs();
+  if (input.id === "brow-width" || input.id === "brow-height" || input.id === "brow-angle") refreshHeadBrowPaint();
   syncGroomControls();
 }
 
 function resetGroom() {
   Object.assign(state, {
     lashLength: DEFAULT_LASH_OPTIONS.length, lashStyle: DEFAULT_LASH_OPTIONS.style,
-    lashDensity: DEFAULT_LASH_OPTIONS.density, lashLower: DEFAULT_LASH_OPTIONS.lower,
+    lashDensity: DEFAULT_LASH_OPTIONS.density, lashLower: DEFAULT_LASH_OPTIONS.lower, lashArc: DEFAULT_LASH_OPTIONS.arc,
     browLength: DEFAULT_BROW_OPTIONS.length, browStyle: DEFAULT_BROW_OPTIONS.style,
-    browDensity: DEFAULT_BROW_OPTIONS.density, lashes: true,
+    browDensity: DEFAULT_BROW_OPTIONS.density, browScaleX: DEFAULT_BROW_OPTIONS.scaleX,
+    browScaleY: DEFAULT_BROW_OPTIONS.scaleY, browAngle: DEFAULT_BROW_OPTIONS.angle, lashes: true,
   });
   const url = new URL(location.href);
   url.searchParams.delete("lashes");
   history.replaceState(null, "", url.href);
   updateGroomRigs();
+  refreshHeadBrowPaint();
   updateLashVisibility();
   syncGroomControls();
 }
@@ -1201,7 +1230,7 @@ async function ensureFaceModel() {
   const colors = new THREE.BufferAttribute(new Float32Array(uvCount * 3), 3);
   positions.setUsage(THREE.DynamicDrawUsage);
   normals.setUsage(THREE.DynamicDrawUsage);
-  paintHeadSkin(unpacked, colors.array);
+  paintHeadSkin(unpacked, colors.array, { brow: browPaintOptions() });
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", positions);
   geometry.setAttribute("normal", normals);
@@ -1701,6 +1730,16 @@ function debugMotion() {
   };
 }
 
+function colorBufferHash(colours) {
+  if (!colours) return null;
+  let hash = 2166136261;
+  for (let i = 0; i < colours.length; i++) {
+    hash ^= Math.round(colours[i] * 1000000);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
 function debugStats() {
   return {
     ready: state.modelsReady,
@@ -1711,6 +1750,7 @@ function debugStats() {
     look: state.look,
     lashes: models.face?.lashes ? models.face.lashes.debugState() : null,
     brows: models.face?.brows ? models.face.brows.debugState() : null,
+    browPaintHash: models.face ? colorBufferHash(models.face.colors.array) : null,
     groom: { open: state.groomOpen, tab: state.groomTab, lash: lashOptions(), brow: browOptions() },
     headTier: state.headTier,
     headTierResolved: state.headTierResolved,

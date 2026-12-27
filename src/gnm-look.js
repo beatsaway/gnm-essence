@@ -43,7 +43,26 @@ const TEETH = hexToLinear(LOOK.teeth);
 const TONGUE = hexToLinear(LOOK.tongue);
 const PUPIL = [0.012, 0.011, 0.012];
 
-function paintFaceColour(x, y, z, skin = SKIN) {
+/** Squared normalized distance from one of the two brow ellipsoids, in brow-local coordinates. */
+function browDistance(x, y, z, brow) {
+  if (!brow) {
+    return Math.min(
+      ellip([x, y, z - 0.106], [0.030, 0.3275, 0], [0.0305, 0.0075, 0.05]),
+      ellip([x, y, z - 0.106], [-0.030, 0.3275, 0], [0.0305, 0.0075, 0.05]),
+    );
+  }
+  const sx = Math.max(0.1, Number(brow.scaleX) || 1);
+  const sy = Math.max(0.1, Number(brow.scaleY) || 1);
+  const angle = (Number(brow.angle) || 0) * Math.PI / 180;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const ox = Math.abs(x) - 0.030, oy = y - 0.3275;
+  // Inverse area rotation then inverse Width/Height scaling.
+  const rx = (ox * cos + oy * sin) / sx;
+  const ry = (-ox * sin + oy * cos) / sy;
+  return (rx / 0.0305) ** 2 + (ry / 0.0075) ** 2 + ((z - 0.106) / 0.05) ** 2;
+}
+
+function paintFaceColour(x, y, z, skin = SKIN, brow = null) {
   const front = z > 0.02;
   let colour = skin.slice();
   const cheek = Math.max(
@@ -58,11 +77,8 @@ function paintFaceColour(x, y, z, skin = SKIN) {
     smooth(1.0, 0.2, ellip([x, y, z], [-0.031, 0.303, 0.088], [0.022, 0.017, 0.045])),
   );
   if (socket > 0) colour = colour.map((v) => v * (1 - 0.14 * socket));
-  const brow = Math.max(
-    smooth(1.0, 0.05, ellip([x, y, z - 0.106], [0.030, 0.3275, 0], [0.0305, 0.0075, 0.05])),
-    smooth(1.0, 0.05, ellip([x, y, z - 0.106], [-0.030, 0.3275, 0], [0.0305, 0.0075, 0.05])),
-  );
-  if (front && brow > 0) colour = colour.map((v) => v * (1 - 0.58 * brow));
+  const browMask = smooth(1.0, 0.05, browDistance(x, y, z, brow));
+  if (front && browMask > 0) colour = colour.map((v) => v * (1 - 0.58 * browMask));
   const lip = smooth(1.35, 0.35, ellip([x, y, z], [0, 0.2335, 0.117], [0.0315, 0.0125, 0.030]));
   if (front && lip > 0) colour = mix(colour, LIPS, lip);
   const nose = smooth(1.2, 0.2, ellip([x, y, z], [0, 0.272, 0.118], [0.016, 0.020, 0.030]));
@@ -78,7 +94,7 @@ function decodeB64(value, TypedArray) {
 }
 
 /** Paint the standalone GNM Head UV vertices and inner mouth/eye geometry. */
-export function paintHeadSkin(unpacked, colours) {
+export function paintHeadSkin(unpacked, colours, options = {}) {
   const uvTriangles = unpacked.uvTriangles;
   const remap = unpacked.uvVertexRemap;
   const src = unpacked.templateVertices;
@@ -86,7 +102,7 @@ export function paintHeadSkin(unpacked, colours) {
 
   for (let i = 0; i < uvCount; i++) {
     const b = (remap ? Number(remap[i] ?? i) : i) * 3;
-    const colour = paintFaceColour(src[b], src[b + 1], src[b + 2]);
+    const colour = paintFaceColour(src[b], src[b + 1], src[b + 2], SKIN, options.brow || null);
     colours[i * 3] = colour[0]; colours[i * 3 + 1] = colour[1]; colours[i * 3 + 2] = colour[2];
   }
 

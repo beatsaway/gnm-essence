@@ -129,8 +129,12 @@ try {
   assert.equal(s.brows.left.strands, 140);
   assert.equal(s.brows.right.strands, 140);
   assert.equal(s.brows.meshVertices, 2240, "280 brow hairs × 4 ribbon rings × 2 sides");
-  assert.deepEqual(s.groom.lash, { length: 1, style: "natural", density: 50, lower: true });
-  assert.deepEqual(s.groom.brow, { length: 0.7, style: "natural", density: 140 });
+  assert.deepEqual(s.groom.lash, { length: 1, style: "natural", density: 50, lower: true, arc: 0.75 });
+  assert.deepEqual(s.groom.brow, { length: 0.7, style: "natural", density: 140, scaleX: 1, scaleY: 1, angle: 0 });
+  assert.deepEqual(s.lashes.arcActive, { upper: { left: 142, right: 141 }, lower: { left: 70, right: 70 } });
+  assert.equal(s.brows.active.left, 461, "default brow area keeps 461 active root anchors");
+  const initialBrowPaintHash = s.browPaintHash;
+  assert.equal(typeof initialBrowPaintHash, "number");
   assert.equal(s.groom.open, false);
   assert.equal(await client.evaluate("document.getElementById('groom-btn').hidden === false && getComputedStyle(document.getElementById('groom-btn')).display !== 'none' && document.getElementById('groom-popover').hidden === true"), true, "Groom icon is always available; popover starts closed");
   assert.equal(s.body.materialColor, "#1c67ff");
@@ -721,10 +725,28 @@ try {
   };
   const tipDistance = (lash) => Math.hypot(lash.left.tip[0] - lash.left.root[0], lash.left.tip[1] - lash.left.root[1], lash.left.tip[2] - lash.left.root[2]);
   const tipChange = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const upperRootSpan = (lash) => Math.hypot(
+    lash.outerSamples.left.root[0] - lash.left.root[0],
+    lash.outerSamples.left.root[1] - lash.left.root[1],
+    lash.outerSamples.left.root[2] - lash.left.root[2],
+  );
   const lashLengthBefore = tipDistance(s.lashes);
   s = await groomControl("lash-length", 1.4);
   assert.equal(s.groom.lash.length, 1.4);
   assert.ok(tipDistance(s.lashes) > lashLengthBefore * 1.3, "Lash Length scales the lash tips");
+  s = await groomControl("lash-arc", 1);
+  assert.equal(s.groom.lash.arc, 1);
+  assert.deepEqual(s.lashes.arcActive, { upper: { left: 160, right: 159 }, lower: { left: 80, right: 80 } });
+  assert.ok(s.lashes.left.length < s.lashes.maxUpperLength * 0.75, "At max Arc the inner-corner lash is shorter than the longest");
+  assert.ok(s.lashes.outerSamples.left.length < s.lashes.maxUpperLength * 0.75, "At max Arc the outer-corner lash is shorter than the longest");
+  const maxArcSpan = upperRootSpan(s.lashes);
+  s = await groomControl("lash-arc", 0.2);
+  assert.equal(s.groom.lash.arc, 0.2);
+  assert.deepEqual(s.lashes.arcActive, { upper: { left: 102, right: 101 }, lower: { left: 50, right: 50 } });
+  assert.deepEqual(s.lashes.upper, { left: 50, right: 50 }, "Arc does not change lash count");
+  assert.deepEqual(s.lashes.lower, { left: 24, right: 24 });
+  assert.ok(upperRootSpan(s.lashes) < maxArcSpan * 0.75, "Lower Arc shortens the root span along the lid");
+  s = await groomControl("lash-arc", 0.75);
   s = await groomControl("lash-style", "cat", "change");
   assert.equal(s.groom.lash.style, "cat");
   const catLashTip = s.lashes.left.tip;
@@ -744,7 +766,7 @@ try {
   await sleep(200);
   assert.equal(await client.evaluate("document.getElementById('groom-brows').hidden === false && document.getElementById('groom-lashes').hidden === true"), true);
   s = await stats();
-  assert.deepEqual(s.groom.brow, { length: 0.7, style: "natural", density: 140 });
+  assert.deepEqual(s.groom.brow, { length: 0.7, style: "natural", density: 140, scaleX: 1, scaleY: 1, angle: 0 });
   s = await groomControl("brow-density", 180);
   assert.equal(s.brows.strands, 360);
   assert.equal(s.brows.left.strands, 180);
@@ -756,11 +778,29 @@ try {
   s = await groomControl("brow-style", "straight", "change");
   assert.equal(s.groom.brow.style, "straight");
   assert.ok(tipChange(boldBrowTip, s.brows.left.tip) > 0.0003, "Brow Style changes hair direction and form");
+  const browPaintAtDefaultArea = s.browPaintHash;
+  const defaultActiveBrowRoots = s.brows.active.left;
+  s = await groomControl("brow-width", 1.3);
+  assert.equal(s.groom.brow.scaleX, 1.3);
+  assert.equal(s.brows.active.left, 569, "Width expands active brow roots on the skin");
+  assert.notEqual(s.browPaintHash, browPaintAtDefaultArea, "Width also scales the painted eyebrow mask");
+  s = await groomControl("brow-height", 1.3);
+  assert.equal(s.groom.brow.scaleY, 1.3);
+  assert.equal(s.brows.active.left, 741, "Height expands active brow roots on the skin");
+  assert.notEqual(s.browPaintHash, browPaintAtDefaultArea, "Height also scales the painted eyebrow mask");
+  const rootBeforeAngle = s.brows.left.root, paintBeforeAngle = s.browPaintHash;
+  s = await groomControl("brow-angle", 20);
+  assert.equal(s.groom.brow.angle, 20);
+  assert.equal(s.brows.active.left, 559, "Angle rotates the active brow region");
+  assert.ok(tipChange(rootBeforeAngle, s.brows.left.root) > 0.0005, "Angle rotates brow hair roots around the brow centre");
+  assert.notEqual(s.browPaintHash, paintBeforeAngle, "Angle also rotates the painted eyebrow mask");
   await client.evaluate("document.getElementById('groom-reset').click(); true");
   await sleep(500);
   s = await stats();
-  assert.deepEqual(s.groom.lash, { length: 1, style: "natural", density: 50, lower: true });
-  assert.deepEqual(s.groom.brow, { length: 0.7, style: "natural", density: 140 });
+  assert.deepEqual(s.groom.lash, { length: 1, style: "natural", density: 50, lower: true, arc: 0.75 });
+  assert.deepEqual(s.groom.brow, { length: 0.7, style: "natural", density: 140, scaleX: 1, scaleY: 1, angle: 0 });
+  assert.equal(s.browPaintHash, initialBrowPaintHash, "Groom Reset restores the original painted brow mask");
+  assert.equal(s.brows.active.left, defaultActiveBrowRoots);
   assert.equal(s.lashes.strands, 148);
   assert.equal(s.brows.strands, 280);
   assert.equal(s.groom.tab, "brows");

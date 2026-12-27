@@ -10,7 +10,7 @@
 import { HEAD_BROW_ANCHORS } from "./gnm-brow-anchors.js";
 
 export const BROW_RINGS = 4;
-export const DEFAULT_BROW_OPTIONS = { length: 0.7, style: "natural", density: 140 };
+export const DEFAULT_BROW_OPTIONS = { length: 0.7, style: "natural", density: 140, scaleX: 1, scaleY: 1, angle: 0 };
 export const BROW_STYLE_OPTIONS = [
   { id: "natural", label: "Natural" },
   { id: "straight", label: "Straight" },
@@ -53,7 +53,8 @@ function pickEven(count, poolLength) {
 }
 
 function makeHair(side, anchor, seed, options) {
-  const u = anchor[6], v = anchor[7];
+  const u = clamp((anchor[6] + 0.8) / 1.6, 0, 1);
+  const v = anchor[7] * 1.25;
   const style = BROW_STYLE_OPTIONS.some((option) => option.id === options.style) ? options.style : "natural";
   const lengthFactor = clamp(Number(options.length) || 1, 0.45, 1.7);
   const r0 = hash(seed + 1.31), r1 = hash(seed + 3.73), r2 = hash(seed + 8.17);
@@ -63,6 +64,7 @@ function makeHair(side, anchor, seed, options) {
   else if (style === "arched") angleDeg = 82 - 134 * u - v * 16;
   else angleDeg = 72 - 98 * u - v * 18;
   angleDeg += (r1 - 0.5) * (style === "straight" ? 8 : 14);
+  angleDeg += clamp(Number(options.angle) || 0, -20, 20);
   const theta0 = angleDeg * Math.PI / 180;
   let lengthBase = 0.0047 * (1 - 0.18 * u * u * (3 - 2 * u));
   let widthBase = 0.00016 + 0.00006 * r3;
@@ -113,12 +115,33 @@ function localizeRings(ids, form, rest) {
   return form;
 }
 
+const BROW_ACTIVE_E = 0.86;
+
+function activeAnchors(pool, options) {
+  const scaleX = clamp(Number(options.scaleX) || 1, 0.7, 1.3);
+  const scaleY = clamp(Number(options.scaleY) || 1, 0.7, 1.3);
+  const angle = clamp(Number(options.angle) || 0, -20, 20) * Math.PI / 180;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const active = [];
+  for (let i = 0; i < pool.length; i++) {
+    const bx = pool[i][6] * 0.0305, by = pool[i][7] * 0.0075;
+    // Invert the area Rotation then Width/Height scaling, and test the same
+    // normalized ellipsoid used by the painted brow mask.
+    const rx = bx * cos + by * sin, ry = -bx * sin + by * cos;
+    const e = Math.sqrt((rx / scaleX / 0.0305) ** 2 + (ry / scaleY / 0.0075) ** 2 + pool[i][8] ** 2);
+    if (e <= BROW_ACTIVE_E) active.push(i);
+  }
+  return active;
+}
+
 function buildStrands(options) {
   const density = clamp(Math.round(Number(options.density) || 0), 0, 180);
   const strands = [];
   for (const [side, eye] of [[-1, "left"], [1, "right"]]) {
     const pool = HEAD_BROW_ANCHORS[eye];
-    for (const anchorIndex of pickEven(density, pool.length)) {
+    const active = activeAnchors(pool, options);
+    for (const activeIndex of pickEven(density, active.length)) {
+      const anchorIndex = active[activeIndex];
       const anchor = pool[anchorIndex];
       const seed = 11 + anchorIndex * 29 + (side > 0 ? 1000 : 0);
       const form = makeHair(side, anchor, seed, options);
@@ -242,8 +265,13 @@ export function createHeadBrowRig({ THREE, model, options: initialOptions = {} }
     const strands = current.strands;
     const counts = { left: 0, right: 0 };
     for (const strand of strands) counts[strand.eye]++;
+    const active = {
+      left: activeAnchors(HEAD_BROW_ANCHORS.left, options).length,
+      right: activeAnchors(HEAD_BROW_ANCHORS.right, options).length,
+    };
     return {
       visible: mesh.visible, strands: strands.length, meshVertices: current.positions.length / 3,
+      active,
       left: { strands: counts.left, ...sampleOf(strands.find((s) => s.eye === "left")) },
       right: { strands: counts.right, ...sampleOf(strands.find((s) => s.eye === "right")) },
       options: { ...options },

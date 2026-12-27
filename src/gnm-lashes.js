@@ -11,7 +11,7 @@
 import { HEAD_LASH_ANCHORS } from "./gnm-lash-anchors.js";
 
 export const LASH_RINGS = 5;
-export const DEFAULT_LASH_OPTIONS = { length: 1, style: "natural", density: 50, lower: true };
+export const DEFAULT_LASH_OPTIONS = { length: 1, style: "natural", density: 50, lower: true, arc: 0.75 };
 export const LASH_STYLE_OPTIONS = [
   { id: "natural", label: "Natural" },
   { id: "straight", label: "Straight" },
@@ -70,9 +70,13 @@ function makeStrand(side, anchor, seed, region, options) {
   const style = LASH_STYLE_OPTIONS.some((option) => option.id === options.style) ? options.style : "natural";
   const lower = region === "lower";
   const lengthFactor = clamp(Number(options.length) || 1, 0.45, 1.7);
+  // Both ends of the lid (true eye corners) stay short; the middle/outer
+  // middle carries the longest lashes. Arc only changes how many roots along
+  // this envelope are in play, never the corner taper itself.
+  const cornerEnvelope = Math.sin(Math.PI * Math.pow(tOuter, 0.86));
   let lengthBase = lower
-    ? 0.00235 + 0.00155 * Math.pow(tOuter, 0.8)
-    : 0.00425 + 0.00315 * Math.pow(tOuter, 0.8);
+    ? 0.00215 + 0.00155 * cornerEnvelope
+    : 0.00425 + 0.00315 * cornerEnvelope;
   let fan = lower ? 0.30 : 0.48;
   let lift = (lower ? 0.84 : 0.90) + 0.16 * r2;
   let p1y = lower ? 0.20 : 0.29, p2y = lower ? 0.52 : 0.64;
@@ -142,9 +146,9 @@ function buildStrands(options) {
   for (const [side, eye] of [[-1, "left"], [1, "right"]]) {
     for (const [region, count] of [["upper", density], ["lower", lowerCount]]) {
       if (!count) continue;
-      const pool = HEAD_LASH_ANCHORS[region][eye];
-      for (const anchorIndex of pickEven(count, pool.length)) {
-        const anchor = pool[anchorIndex];
+      const active = arcPool(HEAD_LASH_ANCHORS[region][eye], options.arc);
+      for (const activeIndex of pickEven(count, active.length)) {
+        const { anchor, anchorIndex } = active[activeIndex];
         const ids = anchor.slice(0, 3), weights = anchor.slice(3, 6);
         const seed = 1 + anchorIndex * 17 + (side > 0 ? 1000 : 0) + (region === "lower" ? 5000 : 0);
         const form = makeStrand(side, anchor, seed, region, options);
@@ -153,6 +157,18 @@ function buildStrands(options) {
     }
   }
   return strands;
+}
+
+/** Centered coverage window over tOuter: Arc 0.2 narrows to 64%, Arc 1 = full corners. */
+function arcPool(pool, arcValue) {
+  const arc = clamp(Number.isFinite(Number(arcValue)) ? Number(arcValue) : 0.75, 0.2, 1);
+  const coverage = 0.55 + 0.45 * arc;
+  const low = 0.5 - coverage / 2, high = 0.5 + coverage / 2;
+  const active = [];
+  for (let i = 0; i < pool.length; i++) {
+    if (pool[i][6] >= low - 1e-9 && pool[i][6] <= high + 1e-9) active.push({ anchor: pool[i], anchorIndex: i });
+  }
+  return active;
 }
 
 function countsByEye(strands) {
@@ -273,20 +289,28 @@ export function createHeadLashRig({ THREE, model, options: initialOptions = {} }
     if (!strand) return null;
     const base = current.strands.indexOf(strand) * verticesPerStrand;
     const start = base * 3, tip = (base + (LASH_RINGS - 1) * 2) * 3;
-    return {
-      root: [current.positions[start], current.positions[start + 1], current.positions[start + 2]],
-      tip: [current.positions[tip], current.positions[tip + 1], current.positions[tip + 2]],
-    };
+    const root = [current.positions[start], current.positions[start + 1], current.positions[start + 2]];
+    const tipPoint = [current.positions[tip], current.positions[tip + 1], current.positions[tip + 2]];
+    return { root, tip: tipPoint, length: Math.hypot(tipPoint[0] - root[0], tipPoint[1] - root[1], tipPoint[2] - root[2]) };
   }
 
   function debugState() {
     const strands = current.strands;
     const counts = countsByEye(strands);
     const firstFor = (region, eye) => strands.find((s) => s.region === region && s.eye === eye);
+    const lastFor = (region, eye) => [...strands].reverse().find((s) => s.region === region && s.eye === eye);
     const left = sampleOf(firstFor("upper", "left")), right = sampleOf(firstFor("upper", "right"));
+    const upperLengths = strands.filter((s) => s.region === "upper").map((s) => sampleOf(s).length);
+    const active = { upper: {}, lower: {} };
+    for (const region of ["upper", "lower"]) {
+      for (const eye of ["left", "right"]) active[region][eye] = arcPool(HEAD_LASH_ANCHORS[region][eye], options.arc).length;
+    }
     return {
       visible: mesh.visible, strands: strands.length, meshVertices: current.positions.length / 3,
       upper: counts.upper, lower: counts.lower,
+      arcActive: active,
+      maxUpperLength: Math.max(...upperLengths),
+      outerSamples: { left: sampleOf(lastFor("upper", "left")), right: sampleOf(lastFor("upper", "right")) },
       left: { strands: counts.upper.left, ...left },
       right: { strands: counts.upper.right, ...right },
       lowerSamples: { left: sampleOf(firstFor("lower", "left")), right: sampleOf(firstFor("lower", "right")) },
