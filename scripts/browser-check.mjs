@@ -132,6 +132,11 @@ try {
   assert.deepEqual(s.groom.lash, { length: 1, style: "natural", density: 50, lower: true, arc: 0.75 });
   assert.deepEqual(s.groom.brow, { length: 0.7, style: "natural", density: 140, scaleX: 1, scaleY: 1, angle: 0 });
   assert.deepEqual(s.groom.lip, { color: "#8f514c", finish: "matte", width: 0, upper: 0, lower: 0, pout: 0 });
+  assert.deepEqual(s.groom.hair, { styleId: "none", color: "#2b1b15" });
+  assert.equal(s.hair.styleId, "none");
+  assert.equal(s.hair.vertices, 0);
+  assert.equal(s.hair.meshes, 0);
+  assert.equal(s.hair.visible, false, "no hair is shown in Blue look");
   assert.equal(s.headSolverIdentitySlots, s.headTierDimensions + 4, "four local lip sculpt rows follow the active official identity rows");
   assert.deepEqual(s.lashes.arcActive, { upper: { left: 142, right: 141 }, lower: { left: 70, right: 70 } });
   assert.equal(s.brows.active.left, 461, "default brow area keeps 461 active root anchors");
@@ -854,7 +859,29 @@ try {
   assert.equal(s.lashes.strands, 148);
   assert.equal(s.brows.strands, 280);
   assert.equal(s.groom.tab, "lips");
+  assert.deepEqual(s.groom.hair, { styleId: "none", color: "#2b1b15" });
+  assert.equal(s.hair.vertices, 0);
+  assert.equal(s.hair.meshes, 0);
   console.log("Groom controls:", JSON.stringify({ popover: s.groom.open, tab: s.groom.tab, lashDefaults: s.groom.lash, browDefaults: s.groom.brow, lashCounts: s.lashes.upper, lowerCounts: s.lashes.lower, browCounts: { left: s.brows.left.strands, right: s.brows.right.strands }, browBoldDensityTested: 360, lengthAndStyleMotion: true }));
+  await client.evaluate("document.querySelector('[data-groom-tab=\"hair\"]').click(); true");
+  await sleep(200);
+  assert.equal((await stats()).groom.tab, "hair");
+  assert.equal(await client.evaluate("document.getElementById('groom-hair').hidden === false && document.getElementById('groom-lips').hidden === true"), true);
+  const hairStyleVertices = { short: 1193, bob: 2461, long: 3426, curly: 14791, bun: 2402 };
+  for (const [style, vertexCount] of Object.entries(hairStyleVertices)) {
+    s = await groomControl("hair-style", style, "change");
+    assert.equal(s.hair.styleId, style);
+    assert.equal(s.hair.vertices, vertexCount, `Hair style ${style} vertex count`);
+    assert.equal(s.hair.meshes, 1);
+    assert.equal(s.hair.visible, true);
+  }
+  s = await groomControl("hair-color", "#783f2b");
+  assert.equal(s.hair.color, "#783f2b");
+  s = await groomControl("hair-style", "long", "change");
+  await shot("gnm-groom-hair.png");
+  console.log("Hair styles:", JSON.stringify({ vertices: hairStyleVertices, color: s.hair.color, faceMeshes: s.face.meshes, hairMeshes: s.hair.meshes }));
+  s = await groomControl("hair-style", "short", "change");
+  assert.equal(s.hair.vertices, 1193);
   await client.evaluate("document.querySelector('[data-groom-tab=\"brows\"]').click(); true");
   await sleep(200);
   await shot("gnm-groom-popover.png");
@@ -872,6 +899,9 @@ try {
   assert.equal(s.look, "blue", "T toggles back to raw blue");
   assert.equal(s.lashes.visible, false, "lashes hide again in raw Blue look");
   assert.equal(s.brows.visible, false, "brow hair hides again in raw Blue look");
+  assert.equal(s.hair.styleId, "short", "Hair style persists across looks");
+  assert.equal(s.hair.vertices, 1193);
+  assert.equal(s.hair.visible, false, "hair hides in raw Blue look");
   assert.equal(s.body.materialName, "gnm-blue-mesh");
   assert.equal(s.face.materialName, "gnm-blue-mesh");
   await client.evaluate("__gnmEssence.setClean(false); true");
@@ -884,6 +914,8 @@ try {
   assert.equal(s.groom.open, true);
   assert.equal(s.lashes.visible, true);
   assert.equal(s.brows.visible, true);
+  assert.equal(s.hair.visible, true, "hair returns when opening Groom from Blue switches to Skin");
+  assert.equal(s.hair.styleId, "short");
   assert.equal(await client.evaluate("document.getElementById('groom-popover').hidden"), false);
   await client.evaluate("__gnmEssence.setGroomOpen(false); __gnmEssence.setLook('blue'); __gnmEssence.setClean(true); true");
   await sleep(300);
