@@ -727,7 +727,6 @@ body.loading #loading { display: flex; }
 
 body.camera-on.clean #loading { display: none; }
 body.clean #hud { display: none; }
-body.clean { cursor: none; }
 body.loading #clean-start { display: none !important; }
 
 body.clean:not(.camera-on) #clean-start {

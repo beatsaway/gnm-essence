@@ -132,7 +132,7 @@ try {
   assert.deepEqual(s.groom.lash, { length: 1, style: "natural", density: 50, lower: true });
   assert.deepEqual(s.groom.brow, { length: 0.7, style: "natural", density: 140 });
   assert.equal(s.groom.open, false);
-  assert.equal(await client.evaluate("document.getElementById('groom-btn').hidden === true && document.getElementById('groom-popover').hidden === true"), true, "Groom UI is hidden in Blue look");
+  assert.equal(await client.evaluate("document.getElementById('groom-btn').hidden === false && getComputedStyle(document.getElementById('groom-btn')).display !== 'none' && document.getElementById('groom-popover').hidden === true"), true, "Groom icon is always available; popover starts closed");
   assert.equal(s.body.materialColor, "#1c67ff");
   assert.equal(s.body.materialHasTexture, false, "the blue pass uses no texture map");
   assert.equal(s.body.materialType, "MeshStandardMaterial");
@@ -531,6 +531,7 @@ try {
   await client.waitFor("__gnmEssence.clean === true && __gnmEssence.shot === '0'", 5000);
   await sleep(700);
   assert.equal(await client.evaluate("getComputedStyle(document.getElementById('hud')).display === 'none' && document.getElementById('hint') === null"), true);
+  assert.equal(await client.evaluate("getComputedStyle(document.body).cursor !== 'none' && getComputedStyle(document.getElementById('stage')).cursor !== 'none'"), true, "Hide UI keeps the mouse cursor visible");
   assert.equal(await client.evaluate("document.getElementById('angle-select').options.length"), 10);
   await shot("gnm-body-face-blue.png");
   console.log("Saved: tests/artifacts/gnm-body-face-blue.png");
@@ -779,9 +780,21 @@ try {
   assert.equal(s.look, "blue", "T toggles back to raw blue");
   assert.equal(s.lashes.visible, false, "lashes hide again in raw Blue look");
   assert.equal(s.brows.visible, false, "brow hair hides again in raw Blue look");
-  assert.equal(await client.evaluate("document.getElementById('groom-btn').hidden === true"), true, "Groom icon hides in raw Blue look");
   assert.equal(s.body.materialName, "gnm-blue-mesh");
   assert.equal(s.face.materialName, "gnm-blue-mesh");
+  await client.evaluate("__gnmEssence.setClean(false); true");
+  await sleep(300);
+  assert.equal(await client.evaluate("document.getElementById('groom-btn').hidden === false && getComputedStyle(document.getElementById('groom-btn')).display !== 'none'"), true, "Groom icon remains visible in Blue look");
+  await client.evaluate("document.getElementById('groom-btn').click(); true");
+  await sleep(500);
+  s = await stats();
+  assert.equal(s.look, "skin", "Opening Groom from Blue switches to Skin");
+  assert.equal(s.groom.open, true);
+  assert.equal(s.lashes.visible, true);
+  assert.equal(s.brows.visible, true);
+  assert.equal(await client.evaluate("document.getElementById('groom-popover').hidden"), false);
+  await client.evaluate("__gnmEssence.setGroomOpen(false); __gnmEssence.setLook('blue'); __gnmEssence.setClean(true); true");
+  await sleep(300);
   await client.evaluate("__gnmEssence.setLayout('both'); true");
   await sleep(350);
 

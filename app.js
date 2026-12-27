@@ -283,8 +283,6 @@ function updateLashVisibility() {
     if (model?.lashes) model.lashes.mesh.visible = visible;
     if (model?.brows) model.brows.mesh.visible = skin;
   }
-  const button = $("#groom-btn");
-  if (button) button.hidden = !skin;
   if (!skin && state.groomOpen) setGroomOpen(false);
 }
 
@@ -338,7 +336,8 @@ function setGroomTab(tab) {
 }
 
 function setGroomOpen(open) {
-  const next = !!open && state.look === "skin";
+  const next = !!open;
+  if (next && state.look !== "skin") setLook("skin");
   if (next && state.settingsOpen) setSettingsOpen(false);
   state.groomOpen = next;
   const popover = $("#groom-popover");

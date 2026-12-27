@@ -36,12 +36,12 @@ The interface is one thin **44px, full-width** top strip:
 
 - **Angle dropdown** — the ten shared angles `0`–`9`
 - **Layout button** — `Both` / `Face` / `Body`; click it or press `F`
-- **Start camera / Skin / Settings / Fullscreen / Hide UI** actions
+- **Start camera / Skin / Groom icon / Settings / Fullscreen / Hide UI** actions
 - A tiny state dot (hover for its status text; errors show text)
 
 There is **no footer, hint bar or persistent status sentence**. `H` hides even the header for clean recording.
 
-Other keys: **`S`** opens Settings · **`Esc`** closes it / Groom · **`T`** toggles Blue ↔ Skin · **`L`** toggles lashes in Skin look · **`G`** fullscreen · **`B`** background · **`H`** hide/show UI. `F` is layout only. In Skin look the icon-only **Groom** button opens the Lashes/Brows controls.
+Other keys: **`S`** opens Settings · **`Esc`** closes it / Groom · **`T`** toggles Blue ↔ Skin · **`L`** toggles lashes in Skin look · **`G`** fullscreen · **`B`** background · **`H`** hide/show UI. `F` is layout only. The icon-only **Groom** button in the header opens the Lashes/Brows controls from either look; from Blue it switches to Skin automatically.
 
 ### GNM parameters — Settings
 
@@ -126,7 +126,7 @@ Click **Start camera** and allow webcam access once. The state dot turns blue wh
 | `lashes` | `0` hides the procedural lashes; visible by default in Skin look | eyelash overlay toggle (same as `L` for Skin) |
 | `layout` | `both` (default), `face`, `body` | which layout to show |
 | `look` | `blue` (default), `skin` | raw blue material or procedural Skin look |
-| `clean` | `1` | hide header and cursor; show only the canvas (a Start camera button remains until live) |
+| `clean` | `1` | hide header and Groom UI for clean recording; the mouse cursor stays visible (a Start camera button remains until live) |
 | `autostart` | `1` | try to open the camera after loading; may still need one permission click |
 | `bg` | `000000` default, any `rrggbb`, `transparent` | canvas background; e.g. `&bg=00b140` for green |
 | `gestures` | `0` | disable heuristic head-driven fallback gestures; tracked arms/hands, head rotation and face still follow mocap |
@@ -198,12 +198,12 @@ Black background is the safest default for control/matte preprocessing. `&bg=00b
 
 #### Lashes & brows (Groom)
 
-In Skin look an **icon-only Groom button** sits between Blue and Settings. It opens a small two-tab popover with one-word labels — no explanatory copy in the UI. Values are session-only.
+An **icon-only Groom button** sits in the header between Blue/Skin and Settings. It stays clickable in both looks; from Blue it switches to Skin so the hair layers are visible. It opens a small two-tab popover with one-word labels — no explanatory copy in the UI. Values are session-only.
 
 - **Lashes** — `Length` 0.5–1.6×, `Style` Natural / Straight / Cat / Doll, `Density` 10–80 upper lashes per lid, and `Lower`. Default Natural, length 1, density 50 gives **50 upper + 24 lower lashes per eye** = 148 strands / 1,480 vertices. Lower density is about 48% of upper; max density gives 80 upper + 38 lower per eye. All lashes share the chosen length and style.
 - **Brows** — `Length` 0.5–1.6×, `Style` Natural / Straight / Arched / Bold, `Density` 0–180 hairs per brow. Default Natural, length 0.7, density 140 gives **140 hairs per brow** = 280 strands / 2,240 vertices. Density 0 removes the brow hair (the painted brow shading remains). Bold uses longer, thicker hair.
 - **Anchors/deformation** — Upper and lower lash roots are barycentric anchors on official skin triangles along the visible lid boundaries, found by front-view ray casting against the eyeball surface (`src/gnm-lash-anchors.js`: pools of 80 upper + 50 lower per eye). Brow roots are 180 per brow sampled on the frontmost skin inside the painted brow band (`src/gnm-brow-anchors.js`). Each solve recomputes roots from posed Head vertices and maps curl through the local skin-triangle deformation, so lashes and brow hairs follow identity, expressions, Hold-reset neutral comparison and head turns. Geometry is dark matte brown; both layers are hidden in Blue look.
-- **Actions** — `↺` resets both layers to defaults and lashes on; `×`, Esc or an outside click closes the popover. Opening Settings closes Groom. `L` or `?lashes=0` still toggles all lashes only; brow hair stays until its Density is 0 or the look leaves Skin. Changing a slider rebuilds that layer's lightweight ribbon geometry immediately.
+- **Actions** — `↺` resets both layers to defaults and lashes on; `×`, Esc or an outside click closes the popover. Opening Settings closes Groom. `L` or `?lashes=0` still toggles all lashes only; brow hair stays until its Density is 0 or the look leaves Skin. `H` hides the whole HUD including Groom, while the mouse cursor remains visible. Changing a slider rebuilds that layer's lightweight ribbon geometry immediately.
 - **Limits** — No blink-aware downward curl, wind/physics, colour controls, per-eye differences or independent lower-lash style; on fully closed eyes the lashes stay more upright than a polished groom. Brow hairs are a stylised short-stroke layer, not strand-accurate grooming.
 
 ### Deliberately absent
@@ -236,7 +236,7 @@ Needs Node 22+ recommended (tested on Node 26; built-in WebSocket) and Chrome or
 - real **Start camera** → local MediaPipe Face + Pose + Hand models all ready;
 - all **ten angle keys `0`–`9`** via actual key events: both panels use the chosen yaw/elevation and Both layout remains unchanged;
 - **`F` cycles layout** Both → Face → Body → Both while keeping angle 0, and the layout button text tracks it;
-- **Skin look + Groom**: both meshes switch to vertex-coloured `gnm-skin-look`; GNM Head then has 3 meshes (skin/eyes, lashes, brow hairs). Defaults show 148 lash strands (50 upper + 24 lower per eye; 1,480 vertices) and 280 brow hairs (140 per brow; 2,240 vertices); upper/lower lash roots and tips move with the eyelids; `L` hides lashes only; Blue hides both layers and the Groom icon. The real icon/popover controls are exercised: lash Length 1.4× scales tip distance ~1.4×; Cat vs Straight changes the tip; Density 80 gives 236 strands (80 upper + 38 lower per eye); Lower off leaves 160 upper-only strands; Brows density 180 gives 360 strands / 2,880 vertices; Bold vs Straight changes a brow tip; reset restores 148 lashes / 280 brows and defaults; Escape closes the popover;
+- **Skin look + Groom**: both meshes switch to vertex-coloured `gnm-skin-look`; GNM Head then has 3 meshes (skin/eyes, lashes, brow hairs). Defaults show 148 lash strands (50 upper + 24 lower per eye; 1,480 vertices) and 280 brow hairs (140 per brow; 2,240 vertices); upper/lower lash roots and tips move with the eyelids; `L` hides lashes only; Blue hides both layers; the Groom icon stays visible in both looks and opening it from Blue switches to Skin. Hide UI leaves the mouse cursor visible. The real icon/popover controls are exercised: lash Length 1.4× scales tip distance ~1.4×; Cat vs Straight changes the tip; Density 80 gives 236 strands (80 upper + 38 lower per eye); Lower off leaves 160 upper-only strands; Brows density 180 gives 360 strands / 2,880 vertices; Bold vs Straight changes a brow tip; reset restores 148 lashes / 280 brows and defaults; Escape closes the popover;
 - **Settings drawer** via the real header button: 332 parameter inputs exist = Head 253 identity slots + 21 expression, Body 42 identity + 16 expression; default Head tier Auto resolves on this machine to Balanced 32D with 32 active Head identity rows and 10 visible Head groups; Head/Body tabs; full-width header stays, canvas yields room, Both remains side-by-side on desktop;
 - **Head identity detail tiers** via the actual selector: options Auto / Classic 10D / Balanced 32D / High 96D / Full 253D; Classic 10D, High 96D, and Full 253D activate 10, 96 and 253 identity rows; zero-valued extra rows leave geometry unchanged; at Full, official extended slider **Head 006** (index 11) moves 18,434 vertices; switching down to Classic hides that row while preserving its value; Reset clears it; Balanced 32D is restored for the rest of the check;
 - Head identity PC 1 moves all 18,437 Head vertices (max ≈ 1.73 cm); Head expression offset moves 6,418 Head vertices; Body identity PC moves 30k+ Body vertices and leaves the separate Head untouched (0 change); Body expression offset moves 30k+ Body vertices; Reset returns all four vectors to zero; Esc closes and S toggles;
