@@ -1,3 +1,5 @@
+import { buildLipShapeBasis, LIP_SHAPE_COUNT } from "./gnm-lip-shape.js";
+
 /**
  * GNM Head v4 identity detail tiers for the browser solver.
  *
@@ -42,6 +44,7 @@ let manifestPromise = null;
 let manifest = null;
 const segmentCache = new Map();
 const tierCache = new Map();
+let lipShapeCache = null;
 
 export async function getHeadTierManifest() {
   if (manifest) return manifest;
@@ -90,40 +93,38 @@ export async function ensureHeadTier(tierId, api, baseUnpacked, baseSolver = nul
   if (!def) throw new Error(`Unknown GNM Head identity tier: ${tierId}`);
   const dimensions = def.dimensions;
   const option = headTierOption(tierId);
-  let solver;
-  let unpacked = baseUnpacked;
-  if (tierId === "classic") {
-    solver = baseSolver || new api.GNMSolver(baseUnpacked);
-  } else {
-    const V = baseUnpacked.numVertices;
-    const J = baseUnpacked.numJoints;
-    const raw = new Int16Array(dimensions * V * 3);
-    raw.set(baseUnpacked.identityBasisRaw.subarray(0, Math.min(baseUnpacked.identityBasisRaw.length, 10 * V * 3)), 0);
-    const scales = new Float32Array(dimensions);
-    scales.set(baseUnpacked.identityScales.subarray(0, 10), 0);
-    const joint = new Float32Array(dimensions * J * 3);
-    joint.set(baseUnpacked.jointIdentityBasis.subarray(0, 10 * J * 3), 0);
-    for (const segment of m.segments) {
-      if (segment.to > dimensions) continue;
-      const rows = await loadSegment(segment, V);
-      raw.set(rows, segment.from * V * 3);
-      scales.set(m._extraScales.subarray(segment.from - 10, segment.to - 10), segment.from);
-      joint.set(
-        m._extraJoint.subarray((segment.from - 10) * J * 3, (segment.to - 10) * J * 3),
-        segment.from * J * 3,
-      );
-    }
-    unpacked = {
-      ...baseUnpacked,
-      numIdentity: dimensions,
-      identityBasisRaw: raw,
-      identityScales: scales,
-      jointIdentityBasis: joint,
-    };
-    solver = new api.GNMSolver(unpacked);
+  const V = baseUnpacked.numVertices;
+  const J = baseUnpacked.numJoints;
+  const solverDimensions = dimensions + LIP_SHAPE_COUNT;
+  const raw = new Int16Array(solverDimensions * V * 3);
+  raw.set(baseUnpacked.identityBasisRaw.subarray(0, Math.min(baseUnpacked.identityBasisRaw.length, 10 * V * 3)), 0);
+  const scales = new Float32Array(solverDimensions);
+  scales.set(baseUnpacked.identityScales.subarray(0, 10), 0);
+  const joint = new Float32Array(solverDimensions * J * 3);
+  joint.set(baseUnpacked.jointIdentityBasis.subarray(0, 10 * J * 3), 0);
+  for (const segment of m.segments) {
+    if (segment.to > dimensions) continue;
+    const rows = await loadSegment(segment, V);
+    raw.set(rows, segment.from * V * 3);
+    scales.set(m._extraScales.subarray(segment.from - 10, segment.to - 10), segment.from);
+    joint.set(
+      m._extraJoint.subarray((segment.from - 10) * J * 3, (segment.to - 10) * J * 3),
+      segment.from * J * 3,
+    );
   }
+  if (!lipShapeCache) lipShapeCache = buildLipShapeBasis(baseUnpacked);
+  raw.set(lipShapeCache.rows, dimensions * V * 3);
+  scales.set(lipShapeCache.scales, dimensions);
+  const unpacked = {
+    ...baseUnpacked,
+    numIdentity: solverDimensions,
+    identityBasisRaw: raw,
+    identityScales: scales,
+    jointIdentityBasis: joint,
+  };
+  const solver = new api.GNMSolver(unpacked);
   const info = {
-    id: tierId, dimensions, label: option.label, short: option.short,
+    id: tierId, dimensions, solverDimensions, label: option.label, short: option.short,
     solver, unpacked, names: m.names.slice(0, dimensions), groups: m.groups.slice(0, dimensions),
   };
   tierCache.set(tierId, info);

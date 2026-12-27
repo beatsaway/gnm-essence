@@ -62,7 +62,25 @@ function browDistance(x, y, z, brow) {
   return (rx / 0.0305) ** 2 + (ry / 0.0075) ** 2 + ((z - 0.106) / 0.05) ** 2;
 }
 
-function paintFaceColour(x, y, z, skin = SKIN, brow = null) {
+function normalizeLipPaint(lip) {
+  const color = typeof lip?.color === "string" && /^#[0-9a-f]{6}$/i.test(lip.color) ? lip.color : LOOK.lips;
+  const finish = ["matte", "satin", "gloss"].includes(lip?.finish) ? lip.finish : "matte";
+  return { color: hexToLinear(color), finish };
+}
+
+function lipTargetColour(x, y, z, lipPaint) {
+  let target = lipPaint.color.slice();
+  if (lipPaint.finish === "matte") return target;
+  target = target.map((v) => Math.min(1, v * (lipPaint.finish === "gloss" ? 1.10 : 1.05) + (lipPaint.finish === "gloss" ? 0.012 : 0.004)));
+  const qx = x / 0.0315;
+  const qy = (y - 0.2335) / 0.0125;
+  const lower = Math.exp(-(qx * qx) / (2 * 0.27 * 0.27) - ((qy + 0.42) ** 2) / (2 * 0.19 * 0.19));
+  const upper = Math.exp(-(qx * qx) / (2 * 0.22 * 0.22) - ((qy - 0.34) ** 2) / (2 * 0.10 * 0.10));
+  const sheen = Math.min(1, lower + upper * 0.25);
+  return mix(target, [1, 1, 1], lipPaint.finish === "gloss" ? sheen * 0.34 : sheen * 0.12);
+}
+
+function paintFaceColour(x, y, z, skin = SKIN, brow = null, lipPaint = { color: LIPS, finish: "matte" }) {
   const front = z > 0.02;
   let colour = skin.slice();
   const cheek = Math.max(
@@ -80,7 +98,7 @@ function paintFaceColour(x, y, z, skin = SKIN, brow = null) {
   const browMask = smooth(1.0, 0.05, browDistance(x, y, z, brow));
   if (front && browMask > 0) colour = colour.map((v) => v * (1 - 0.58 * browMask));
   const lip = smooth(1.35, 0.35, ellip([x, y, z], [0, 0.2335, 0.117], [0.0315, 0.0125, 0.030]));
-  if (front && lip > 0) colour = mix(colour, LIPS, lip);
+  if (front && lip > 0) colour = mix(colour, lipTargetColour(x, y, z, lipPaint), lip);
   const nose = smooth(1.2, 0.2, ellip([x, y, z], [0, 0.272, 0.118], [0.016, 0.020, 0.030]));
   if (nose > 0) colour = mix(colour, [Math.min(1, colour[0] * 1.18), colour[1] * 0.93, colour[2] * 0.9], nose * 0.35);
   return colour;
@@ -99,10 +117,11 @@ export function paintHeadSkin(unpacked, colours, options = {}) {
   const remap = unpacked.uvVertexRemap;
   const src = unpacked.templateVertices;
   const uvCount = unpacked.numUvVertices;
+  const lipPaint = normalizeLipPaint(options.lip);
 
   for (let i = 0; i < uvCount; i++) {
     const b = (remap ? Number(remap[i] ?? i) : i) * 3;
-    const colour = paintFaceColour(src[b], src[b + 1], src[b + 2], SKIN, options.brow || null);
+    const colour = paintFaceColour(src[b], src[b + 1], src[b + 2], SKIN, options.brow || null, lipPaint);
     colours[i * 3] = colour[0]; colours[i * 3 + 1] = colour[1]; colours[i * 3 + 2] = colour[2];
   }
 
@@ -183,17 +202,18 @@ const BODY_INNER_RGB = {
  * inner geometry (4583 vertices) already carries eye/teeth/tongue regions, so
  * those get their own palette; the outer skin gets the same face formulas.
  */
-export function paintBodySkin(raw, solver, colours) {
+export function paintBodySkin(raw, solver, colours, options = {}) {
   const template = solver.templateVertices;
   const innerRemap = decodeB64(raw.innerRemap, Uint16Array);
   const innerRegion = decodeB64(raw.innerRegion, Uint8Array);
   const inner = new Set(innerRemap);
   const vertexCount = solver.numVertices;
   const headY = 1.3013, headZ = 0.0138;
+  const lipPaint = normalizeLipPaint(options.lip);
   for (let i = 0; i < vertexCount; i++) {
     if (inner.has(i)) continue;
     const b = i * 3;
-    const colour = paintFaceColour(template[b], template[b + 1] - headY, template[b + 2] - headZ);
+    const colour = paintFaceColour(template[b], template[b + 1] - headY, template[b + 2] - headZ, SKIN, null, lipPaint);
     colours[b] = colour[0]; colours[b + 1] = colour[1]; colours[b + 2] = colour[2];
   }
   const linear = [];

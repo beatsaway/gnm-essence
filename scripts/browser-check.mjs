@@ -131,10 +131,14 @@ try {
   assert.equal(s.brows.meshVertices, 2240, "280 brow hairs × 4 ribbon rings × 2 sides");
   assert.deepEqual(s.groom.lash, { length: 1, style: "natural", density: 50, lower: true, arc: 0.75 });
   assert.deepEqual(s.groom.brow, { length: 0.7, style: "natural", density: 140, scaleX: 1, scaleY: 1, angle: 0 });
+  assert.deepEqual(s.groom.lip, { color: "#8f514c", finish: "matte", width: 0, upper: 0, lower: 0, pout: 0 });
+  assert.equal(s.headSolverIdentitySlots, s.headTierDimensions + 4, "four local lip sculpt rows follow the active official identity rows");
   assert.deepEqual(s.lashes.arcActive, { upper: { left: 142, right: 141 }, lower: { left: 70, right: 70 } });
   assert.equal(s.brows.active.left, 461, "default brow area keeps 461 active root anchors");
   const initialBrowPaintHash = s.browPaintHash;
   assert.equal(typeof initialBrowPaintHash, "number");
+  const initialBodyPaintHash = s.bodyPaintHash;
+  assert.equal(typeof initialBodyPaintHash, "number");
   assert.equal(s.groom.open, false);
   assert.equal(await client.evaluate("document.getElementById('groom-btn').hidden === false && getComputedStyle(document.getElementById('groom-btn')).display !== 'none' && document.getElementById('groom-popover').hidden === true"), true, "Groom icon is always available; popover starts closed");
   assert.equal(s.body.materialColor, "#1c67ff");
@@ -802,17 +806,57 @@ try {
   assert.equal(s.brows.active.left, 559, "Angle rotates the active brow region");
   assert.ok(tipChange(rootBeforeAngle, s.brows.left.root) > 0.0005, "Angle rotates brow hair roots around the brow centre");
   assert.notEqual(s.browPaintHash, paintBeforeAngle, "Angle also rotates the painted eyebrow mask");
+
+  // Lips tab: colour/finish repaint both Head and Body; four local sculpt rows
+  // move lip skin only before LBS, and Reset restores all defaults.
+  await client.evaluate("document.querySelector('[data-groom-tab=\"lips\"]').click(); true");
+  await sleep(200);
+  s = await stats();
+  assert.equal(s.groom.tab, "lips");
+  assert.equal(await client.evaluate("document.getElementById('groom-lips').hidden === false && document.getElementById('groom-brows').hidden === true"), true);
+  assert.deepEqual(s.groom.lip, { color: "#8f514c", finish: "matte", width: 0, upper: 0, lower: 0, pout: 0 });
+  const lipHeadHashBefore = s.browPaintHash, lipBodyHashBefore = s.bodyPaintHash;
+  s = await groomControl("lip-color", "#a62b45");
+  assert.equal(s.groom.lip.color, "#a62b45");
+  assert.notEqual(s.browPaintHash, lipHeadHashBefore, "Lip Color repaints the Head lips");
+  assert.notEqual(s.bodyPaintHash, lipBodyHashBefore, "Lip Color also repaints the Body lips");
+  const lipHeadHashAfterColor = s.browPaintHash, lipBodyHashAfterColor = s.bodyPaintHash;
+  s = await groomControl("lip-finish", "gloss", "change");
+  assert.equal(s.groom.lip.finish, "gloss");
+  assert.notEqual(s.browPaintHash, lipHeadHashAfterColor, "Gloss finish changes Head lip shading");
+  assert.notEqual(s.bodyPaintHash, lipBodyHashAfterColor, "Gloss finish changes Body lip shading");
+  const lipPaintAfterFinish = s.browPaintHash;
+  await client.evaluate("__gnmEssence.debug.applyMocap({},[0,0,0],15,true); true");
+  await sleep(300);
+  const lipMotionLog = {};
+  for (const [id, key] of [["lip-width", "width"], ["lip-upper", "upper"], ["lip-lower", "lower"], ["lip-pout", "pout"]]) {
+    await client.evaluate("__gnmEssence.debug.snapshot(); true");
+    await sleep(120);
+    s = await groomControl(id, 1);
+    const lipMotion = JSON.parse(await client.evaluate("JSON.stringify(__gnmEssence.debug.motion())"));
+    lipMotionLog[key] = { max: lipMotion.face.max, changed: lipMotion.face.changed };
+    assert.equal(s.groom.lip[key], 1);
+    assert.ok(lipMotion.face.max > 0.001, `Lip ${key} moves the mouth geometry`);
+    assert.ok(lipMotion.face.changed > 100 && lipMotion.face.changed < 1000, `Lip ${key} moves only the lip skin (teeth/tongue/other face vertices stay put)`);
+    assert.equal(s.browPaintHash, lipPaintAfterFinish, "Lip shape controls do not repaint the skin");
+  }
+  console.log("Lips:", JSON.stringify({ defaults: { color: "#8f514c", finish: "matte", width: 0, upper: 0, lower: 0, pout: 0 }, styled: s.groom.lip, motion: lipMotionLog, bodyPaintChanged: s.bodyPaintHash !== lipBodyHashBefore }));
+  await shot("gnm-groom-lips.png");
   await client.evaluate("document.getElementById('groom-reset').click(); true");
   await sleep(500);
   s = await stats();
   assert.deepEqual(s.groom.lash, { length: 1, style: "natural", density: 50, lower: true, arc: 0.75 });
   assert.deepEqual(s.groom.brow, { length: 0.7, style: "natural", density: 140, scaleX: 1, scaleY: 1, angle: 0 });
+  assert.deepEqual(s.groom.lip, { color: "#8f514c", finish: "matte", width: 0, upper: 0, lower: 0, pout: 0 });
   assert.equal(s.browPaintHash, initialBrowPaintHash, "Groom Reset restores the original painted brow mask");
+  assert.equal(s.bodyPaintHash, initialBodyPaintHash, "Groom Reset restores the original Body lip paint");
   assert.equal(s.brows.active.left, defaultActiveBrowRoots);
   assert.equal(s.lashes.strands, 148);
   assert.equal(s.brows.strands, 280);
-  assert.equal(s.groom.tab, "brows");
+  assert.equal(s.groom.tab, "lips");
   console.log("Groom controls:", JSON.stringify({ popover: s.groom.open, tab: s.groom.tab, lashDefaults: s.groom.lash, browDefaults: s.groom.brow, lashCounts: s.lashes.upper, lowerCounts: s.lashes.lower, browCounts: { left: s.brows.left.strands, right: s.brows.right.strands }, browBoldDensityTested: 360, lengthAndStyleMotion: true }));
+  await client.evaluate("document.querySelector('[data-groom-tab=\"brows\"]').click(); true");
+  await sleep(200);
   await shot("gnm-groom-popover.png");
   await client.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); true");
   await sleep(250);
