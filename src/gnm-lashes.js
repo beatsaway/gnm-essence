@@ -73,7 +73,7 @@ function makeStrand(side, anchor, seed, region, options) {
   // Both ends of the lid (true eye corners) stay short; the middle/outer
   // middle carries the longest lashes. Arc only changes how many roots along
   // this envelope are in play, never the corner taper itself.
-  const cornerEnvelope = Math.sin(Math.PI * Math.pow(tOuter, 0.86));
+  const cornerEnvelope = Math.sin(Math.PI * Math.pow(clamp(tOuter, 0, 1), 0.86));
   let lengthBase = lower
     ? 0.00215 + 0.00155 * cornerEnvelope
     : 0.00425 + 0.00315 * cornerEnvelope;
@@ -159,11 +159,24 @@ function buildStrands(options) {
   return strands;
 }
 
-/** Centered coverage window over tOuter: Arc 0.2 narrows to 64%, Arc 1 = full corners. */
+/**
+ * Centered coverage window over tOuter. Arc 0.2 narrows to 64%; Arc 1 is the
+ * original full lid boundary; Arc 1–1.5 extends beyond it into the fitted
+ * corner-extension roots (tOuter outside 0..1) until almost touching the true
+ * upper/lower corner meeting points.
+ */
 function arcPool(pool, arcValue) {
-  const arc = clamp(Number.isFinite(Number(arcValue)) ? Number(arcValue) : 0.75, 0.2, 1);
-  const coverage = 0.55 + 0.45 * arc;
-  const low = 0.5 - coverage / 2, high = 0.5 + coverage / 2;
+  const arc = clamp(Number.isFinite(Number(arcValue)) ? Number(arcValue) : 0.75, 0.2, 1.5);
+  let low, high;
+  if (arc <= 1) {
+    const coverage = 0.55 + 0.45 * arc;
+    low = 0.5 - coverage / 2; high = 0.5 + coverage / 2;
+  } else {
+    const extension = (arc - 1) / 0.5;
+    const minT = pool[0][6], maxT = pool[pool.length - 1][6];
+    low = -extension * Math.max(0, -minT);
+    high = 1 + extension * Math.max(0, maxT - 1);
+  }
   const active = [];
   for (let i = 0; i < pool.length; i++) {
     if (pool[i][6] >= low - 1e-9 && pool[i][6] <= high + 1e-9) active.push({ anchor: pool[i], anchorIndex: i });

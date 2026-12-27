@@ -374,7 +374,7 @@ function applyGroomControl(input) {
   const number = Number(input.value);
   switch (input.id) {
     case "lash-length": state.lashLength = Math.max(0.5, Math.min(1.6, number)); break;
-    case "lash-arc": state.lashArc = Math.max(0.2, Math.min(1, number)); break;
+    case "lash-arc": state.lashArc = Math.max(0.2, Math.min(1.5, number)); break;
     case "lash-style": state.lashStyle = LASH_STYLE_OPTIONS.some((option) => option.id === input.value) ? input.value : "natural"; break;
     case "lash-density": state.lashDensity = Math.max(10, Math.min(80, Math.round(number))); break;
     case "lash-lower": state.lashLower = !!input.checked; break;
