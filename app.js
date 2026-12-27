@@ -6,8 +6,6 @@ import { BodyTracker, retargetBody } from "./src/body-tracker.js";
 import { LOOK, paintHeadSkin, paintBodySkin } from "./src/gnm-look.js";
 import { DEFAULT_LASH_OPTIONS, LASH_STYLE_OPTIONS, createHeadLashRig } from "./src/gnm-lashes.js";
 import { DEFAULT_BROW_OPTIONS, BROW_STYLE_OPTIONS, createHeadBrowRig } from "./src/gnm-brows.js";
-import { DEFAULT_HAIR, HAIR_STYLES, createHairRig } from "./src/hair.js";
-import { buildHairContext } from "./src/gnm-hair-context.js";
 import { FACE_SYNC, PARAM_COUNTS, parameterDefinition, parameterGroupsFor, registerHeadTierDefinitions } from "./src/gnm-params.js";
 import { PHOTO_MACRO_SCALE, PHOTO_MACROS, suggestIdentityFromLandmarks } from "./src/photo-identity.js";
 import {
@@ -74,8 +72,6 @@ const state = {
   lipUpper: 0,
   lipLower: 0,
   lipPout: 0,
-  hairStyle: DEFAULT_HAIR.styleId,
-  hairColor: DEFAULT_HAIR.color,
   groomOpen: false,
   groomTab: "lashes",
   cameraOn: false,
@@ -296,7 +292,6 @@ function updateLashVisibility() {
   for (const model of Object.values(models)) {
     if (model?.lashes) model.lashes.mesh.visible = visible;
     if (model?.brows) model.brows.mesh.visible = skin;
-    if (model?.hair) model.hair.group.visible = skin;
   }
   if (!skin && state.groomOpen) setGroomOpen(false);
 }
@@ -329,17 +324,6 @@ function browPaintOptions() {
 
 function lipOptions() {
   return { color: state.lipColor, finish: state.lipFinish, width: state.lipWidth, upper: state.lipUpper, lower: state.lipLower, pout: state.lipPout };
-}
-
-function hairOptions() {
-  return { styleId: state.hairStyle, color: state.hairColor };
-}
-
-function updateHairRig() {
-  const rig = models.face?.hair;
-  if (!rig) return;
-  rig.setHair(hairOptions());
-  nextSolveAt = 0;
 }
 
 function lipPaintOptions() {
@@ -386,8 +370,6 @@ function syncGroomControls() {
   setValue("lip-upper", state.lipUpper); setText("lip-upper-out", state.lipUpper.toFixed(2));
   setValue("lip-lower", state.lipLower); setText("lip-lower-out", state.lipLower.toFixed(2));
   setValue("lip-pout", state.lipPout); setText("lip-pout-out", state.lipPout.toFixed(2));
-  setValue("hair-style", state.hairStyle);
-  setValue("hair-color", state.hairColor); setText("hair-color-out", state.hairColor);
   setValue("brow-angle", state.browAngle); setText("brow-angle-out", `${state.browAngle}°`);
   for (const tab of document.querySelectorAll("[data-groom-tab]")) {
     tab.setAttribute("aria-selected", tab.dataset.groomTab === state.groomTab ? "true" : "false");
@@ -398,7 +380,7 @@ function syncGroomControls() {
 }
 
 function setGroomTab(tab) {
-  if (tab !== "lashes" && tab !== "brows" && tab !== "lips" && tab !== "hair") return;
+  if (tab !== "lashes" && tab !== "brows" && tab !== "lips") return;
   state.groomTab = tab;
   syncGroomControls();
 }
@@ -438,15 +420,12 @@ function applyGroomControl(input) {
     case "lip-upper": state.lipUpper = Math.max(-1, Math.min(1, number)); break;
     case "lip-lower": state.lipLower = Math.max(-1, Math.min(1, number)); break;
     case "lip-pout": state.lipPout = Math.max(-1, Math.min(1, number)); break;
-    case "hair-style": state.hairStyle = HAIR_STYLES.some((style) => style.id === input.value) ? input.value : "none"; break;
-    case "hair-color": if (/^#[0-9a-f]{6}$/i.test(input.value)) state.hairColor = input.value.toLowerCase(); break;
     default: return;
   }
   updateGroomRigs();
   if (input.id === "brow-width" || input.id === "brow-height" || input.id === "brow-angle") refreshHeadBrowPaint();
   if (input.id === "lip-color" || input.id === "lip-finish") refreshLipPaint();
   if (input.id.startsWith("lip-")) nextSolveAt = 0;
-  if (input.id === "hair-style" || input.id === "hair-color") updateHairRig();
   syncGroomControls();
 }
 
@@ -458,14 +437,12 @@ function resetGroom() {
     browDensity: DEFAULT_BROW_OPTIONS.density, browScaleX: DEFAULT_BROW_OPTIONS.scaleX,
     browScaleY: DEFAULT_BROW_OPTIONS.scaleY, browAngle: DEFAULT_BROW_OPTIONS.angle,
     lipColor: LOOK.lips, lipFinish: "matte", lipWidth: 0, lipUpper: 0, lipLower: 0, lipPout: 0, lashes: true,
-    hairStyle: DEFAULT_HAIR.styleId, hairColor: DEFAULT_HAIR.color,
   });
   const url = new URL(location.href);
   url.searchParams.delete("lashes");
   history.replaceState(null, "", url.href);
   updateGroomRigs();
   refreshLipPaint();
-  updateHairRig();
   nextSolveAt = 0;
   updateLashVisibility();
   syncGroomControls();
@@ -1316,12 +1293,6 @@ async function ensureFaceModel() {
   };
   models.face.lashes = createHeadLashRig({ THREE, model: models.face, options: lashOptions() });
   models.face.brows = createHeadBrowRig({ THREE, model: models.face, options: browOptions() });
-  const hairContext = buildHairContext(unpacked);
-  models.face.hair = createHairRig({
-    THREE, ...hairOptions(), ...hairContext,
-    currentPos: positions.array, currentNorm: normals.array,
-  });
-  if (models.face.mesh.parent) models.face.mesh.parent.add(models.face.hair.group);
   updateLashVisibility();
   return models.face;
 }
@@ -1408,7 +1379,6 @@ function solveFace() {
   model.normals.needsUpdate = true;
   if (model.lashes) model.lashes.update();
   if (model.brows) model.brows.update();
-  if (model.hair) model.hair.update();
 }
 
 function applyMocapValues(bs, deg, hasFace, now) {
@@ -1834,13 +1804,8 @@ function debugStats() {
     brows: models.face?.brows ? models.face.brows.debugState() : null,
     browPaintHash: models.face ? colorBufferHash(models.face.colors.array) : null,
     bodyPaintHash: models.body ? colorBufferHash(models.body.colors.array) : null,
-    groom: { open: state.groomOpen, tab: state.groomTab, lash: lashOptions(), brow: browOptions(), lip: lipOptions(), hair: hairOptions() },
+    groom: { open: state.groomOpen, tab: state.groomTab, lash: lashOptions(), brow: browOptions(), lip: lipOptions() },
     headSolverIdentitySlots: models.face?.solver ? models.face.solver.numIdentity : null,
-    hair: models.face?.hair ? {
-      styleId: models.face.hair.styleId, color: models.face.hair.color,
-      vertices: models.face.hair.vertexCount, visible: models.face.hair.group.visible,
-      meshes: models.face.hair.group.children.length,
-    } : null,
     headTier: state.headTier,
     headTierResolved: state.headTierResolved,
     headTierDimensions: state.headTierDimensions,
